@@ -6,7 +6,7 @@ Ask questions about your documents and get answers you can check. Every quote is
 
 **[Try the live demo](https://kuldeepsingh666.github.io/rag_system/)** in your browser, with no sign-up or API key.
 
-Choose from OpenAI, Claude and Gemini models, or your own server. It also runs without any AI model, and even without a server, in a web page.
+Choose from OpenAI, Claude and Gemini models, or your own server. It also works without an AI model, by quoting the closest matching lines.
 
 [![A question, the quotes that answer it, and the source document with the quote highlighted](docs/screenshot.png)](https://kuldeepsingh666.github.io/rag_system/)
 
