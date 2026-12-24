@@ -168,6 +168,8 @@ python3 scripts/build_demo.py && uv run --group browser python demo/check.py
 
 Tests run without a network. They check the messages sent to each provider against its documentation, but no test calls a real provider.
 
-The browser demo includes [Pyodide](https://github.com/pyodide/pyodide), which is under the Mozilla Public License 2.0.
+This project started as a notebook, kept in [`notebooks/original_prototype.ipynb`](notebooks/original_prototype.ipynb) with its results. The code it used is in [the first commit](https://github.com/kuldeepsingh666/rag_system/tree/9ed47c77faf76a686a21f3ca20af7ed1efcbfea9957ebd732e22022459cc2ee2).
 
-This project started as a notebook, kept in [`notebooks/original_prototype.ipynb`](notebooks/original_prototype.ipynb) with its results. The code it used is in [the first commit](https://github.com/kuldeepsingh666/rag_system/tree/3bdd48f74e385306249670f80cf4c9bd1da29a57).
+## License
+
+This project is under the [Apache License 2.0](LICENSE). The browser demo includes [Pyodide](https://github.com/pyodide/pyodide), which is under the Mozilla Public License 2.0.
