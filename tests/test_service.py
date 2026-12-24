@@ -1,75 +1,86 @@
-from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
-from conftest import ScriptedModel, draft
-from rag_system.errors import DocumentNotFound, EmbeddingMismatch, UnsupportedFileType
+from conftest import LetterEmbedder, ScriptedModel, draft
+from rag_system.errors import (
+    DocumentNotFound,
+    EmbeddingMismatch,
+    UnknownModel,
+    UnsupportedFileType,
+)
 from rag_system.models import Draft
-from rag_system.providers import HashingEmbedder, QuotingModel
-from rag_system.service import NO_ANSWER, RagService
-from rag_system.settings import Settings
+from rag_system.quoting import QuotingModel
+from rag_system.service import NO_ANSWER, RagService, match_vectors
+from rag_system.store import Store
 
 REPORT = b"Annual report\n\nRevenue was $45M in 2022.\n\nRevenue was $78M in 2023."
-Make = Callable[..., Settings]
+GOOD = ("Revenue was $45M in 2022.", 1, "Revenue was $45M in 2022")
+FAKE = ("Revenue was $99M in 2022.", 1, "Revenue was $99M in 2022")
+QUESTION = "What was revenue in 2022?"
 
 
-def scripted(make_settings: Make, *drafts: Draft, plan: list[str] | None = None) -> RagService:
-    service = RagService(make_settings(), HashingEmbedder(), ScriptedModel(*drafts, plan=plan))
+def with_report(database: Path, *models: ScriptedModel) -> RagService:
+    service = RagService(database, models)
     service.add_document("report.txt", REPORT)
     return service
 
 
-GOOD = ("Revenue was $45M in 2022.", 1, "Revenue was $45M in 2022")
-FAKE = ("Revenue was $99M in 2022.", 1, "Revenue was $99M in 2022")
+@pytest.mark.usefixtures("either_graph")
+class TestAnswers:
+    def test_quotes_point_into_the_document(self, database: Path) -> None:
+        service = with_report(database, ScriptedModel(draft(GOOD)))
+        answer = service.ask(QUESTION)
+        citation = answer.statements[0].citations[0]
+        text = service.store.text(citation.document_id)
+        assert answer.status == "answered"
+        assert text[citation.start : citation.end] == citation.quote == "Revenue was $45M in 2022"
+
+    def test_made_up_quote_is_sent_back_once_then_fixed(self, database: Path) -> None:
+        model = ScriptedModel(draft(FAKE), draft(GOOD))
+        answer = with_report(database, model).ask(QUESTION)
+        assert answer.answer == GOOD[0]
+        assert answer.removed_statements == 0
+        assert model.feedback[0] == ""
+        assert "$99M" in model.feedback[1]
+        assert (answer.usage.input_tokens, answer.usage.output_tokens) == (210, 11)
+
+    def test_made_up_answer_is_never_returned(self, database: Path) -> None:
+        answer = with_report(database, ScriptedModel(draft(FAKE), draft(FAKE))).ask(QUESTION)
+        assert answer.status == "insufficient_evidence"
+        assert answer.answer == NO_ANSWER
+        assert answer.statements == []
+        assert answer.removed_statements == 1
+
+    def test_good_statements_survive_a_worse_second_attempt(self, database: Path) -> None:
+        model = ScriptedModel(draft(GOOD, FAKE), draft(FAKE))
+        answer = with_report(database, model).ask(QUESTION)
+        assert [statement.text for statement in answer.statements] == [GOOD[0]]
+
+    def test_model_can_decline(self, database: Path) -> None:
+        model = ScriptedModel(Draft(answerable=False, statements=[]))
+        assert with_report(database, model).ask("Who won?").status == "insufficient_evidence"
+
+    def test_plan_adds_to_the_question_and_never_replaces_it(self, database: Path) -> None:
+        model = ScriptedModel(draft(GOOD), plan=["revenue 2022", "revenue 2023"])
+        answer = with_report(database, model).ask("Compare revenue")
+        assert answer.searches == ["Compare revenue", "revenue 2022", "revenue 2023"]
+
+    def test_no_documents_means_nothing_is_drafted(self, database: Path) -> None:
+        model = ScriptedModel()
+        answer = RagService(database, [model]).ask("Anything here?")
+        assert answer.status == "insufficient_evidence"
+        assert model.feedback == []
 
 
-def test_answer_carries_quotes_that_point_into_the_document(make_settings: Make) -> None:
-    service = scripted(make_settings, draft(GOOD))
-    answer = service.ask("What was revenue in 2022?")
-    citation = answer.statements[0].citations[0]
-    text = service.store.text(citation.document_id)
-    assert answer.status == "answered"
-    assert text[citation.start : citation.end] == citation.quote == "Revenue was $45M in 2022"
-
-
-def test_made_up_quote_is_sent_back_once_then_fixed(make_settings: Make) -> None:
-    service = scripted(make_settings, draft(FAKE), draft(GOOD))
-    answer = service.ask("What was revenue in 2022?")
-    assert answer.answer == GOOD[0]
-    assert answer.removed_statements == 0
-    assert service.model.feedback[0] == ""
-    assert "$99M" in service.model.feedback[1]
-
-
-def test_made_up_answer_is_never_returned(make_settings: Make) -> None:
-    service = scripted(make_settings, draft(FAKE), draft(FAKE))
-    answer = service.ask("What was revenue in 2022?")
-    assert answer.status == "insufficient_evidence"
-    assert answer.answer == NO_ANSWER
-    assert answer.statements == []
-    assert answer.removed_statements == 1
-
-
-def test_good_statements_survive_a_worse_second_attempt(make_settings: Make) -> None:
-    service = scripted(make_settings, draft(GOOD, FAKE), draft(FAKE))
-    answer = service.ask("What was revenue in 2022?")
-    assert [statement.text for statement in answer.statements] == [GOOD[0]]
-
-
-def test_model_can_decline(make_settings: Make) -> None:
-    service = scripted(make_settings, Draft(answerable=False, statements=[]))
-    assert service.ask("Who is the CEO?").status == "insufficient_evidence"
-
-
-def test_plan_adds_to_the_question_and_never_replaces_it(make_settings: Make) -> None:
-    service = scripted(make_settings, draft(GOOD), plan=["revenue 2022", "revenue 2023"])
-    answer = service.ask("Compare revenue")
-    assert answer.searches == ["Compare revenue", "revenue 2022", "revenue 2023"]
-
-
-def test_no_documents_means_no_model_call(make_settings: Make) -> None:
-    service = RagService(make_settings(), HashingEmbedder(), ScriptedModel())
-    assert service.ask("Anything here?").status == "insufficient_evidence"
+def test_each_question_can_choose_its_model(database: Path) -> None:
+    first = ScriptedModel(draft(GOOD), id="test/first")
+    second = ScriptedModel(draft(GOOD), id="test/second")
+    service = with_report(database, first, second)
+    assert service.ask(QUESTION, "test/second").model == "test/second"
+    assert service.ask(QUESTION).model == "test/first"
+    with pytest.raises(UnknownModel, match="test/first, test/second"):
+        service.ask(QUESTION, "test/third")
 
 
 def test_same_file_twice_is_stored_once(service: RagService) -> None:
@@ -103,22 +114,38 @@ def test_refused_file_leaves_nothing_behind(service: RagService) -> None:
     assert service.store.documents() == []
 
 
-def test_documents_survive_a_restart(service: RagService, make_settings: Make) -> None:
+def test_documents_survive_a_restart(service: RagService, database: Path) -> None:
     service.add_document("report.txt", REPORT)
-    reopened = RagService(make_settings(), HashingEmbedder(), QuotingModel())
+    reopened = RagService(database, [QuotingModel()])
     assert reopened.search(["revenue"])[0].document == "report.txt"
 
 
-def test_changes_by_another_process_are_picked_up(service: RagService, make_settings: Make) -> None:
-    other = RagService(make_settings(), HashingEmbedder(), QuotingModel())
+def test_changes_by_another_process_are_picked_up(service: RagService, database: Path) -> None:
+    other = RagService(database, [QuotingModel()])
     assert service.search(["revenue"]) == []
     other.add_document("report.txt", REPORT)
     assert service.search(["revenue"])
 
 
-def test_vectors_from_another_model_are_refused(service: RagService, make_settings: Make) -> None:
-    class Other(HashingEmbedder):
-        name = "something-else"
+def test_embeddings_find_what_keywords_miss(database: Path) -> None:
+    service = RagService(database, [QuotingModel()], LetterEmbedder())
+    service.add_document("a.txt", b"zzz zzz zzz")
+    service.add_document("b.txt", b"qqq qqq qqq")
+    assert service.search(["qqqqqqqq"], mode="keyword") == []
+    assert service.search(["qqqqqqqq"])[0].document == "b.txt"
 
-    with pytest.raises(EmbeddingMismatch, match="ingest the documents again"):
-        RagService(make_settings(), Other(), QuotingModel())
+
+def test_changing_the_embedding_model_needs_a_reindex(database: Path) -> None:
+    service = RagService(database, [QuotingModel()], LetterEmbedder())
+    service.add_document("report.txt", REPORT)
+    with pytest.raises(EmbeddingMismatch, match="rag reindex"):
+        RagService(database, [QuotingModel()])
+
+    replacement = LetterEmbedder("test/other")
+    assert match_vectors(Store(database), replacement, rebuild=True) == 1
+    assert match_vectors(Store(database), replacement) == 0
+    reopened = RagService(database, [QuotingModel()], replacement)
+    assert reopened.search(["revenue"], mode="vector")[0].document == "report.txt"
+
+    match_vectors(Store(database), None, rebuild=True)
+    assert RagService(database, [QuotingModel()]).search(["revenue"])

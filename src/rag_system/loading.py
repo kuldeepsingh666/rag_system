@@ -4,9 +4,6 @@ import io
 import unicodedata
 from pathlib import PurePosixPath
 
-from pypdf import PdfReader
-from pypdf.errors import PyPdfError
-
 from rag_system.errors import UnreadableDocument, UnsupportedFileType
 
 TEXT_TYPES = {".txt", ".md"}
@@ -45,6 +42,10 @@ def _decode(data: bytes) -> str:
 
 
 def _read_pdf(data: bytes) -> str:
+    # Imported here because most documents are text, and this makes starting faster.
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):

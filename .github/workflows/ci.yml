@@ -12,7 +12,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      RAG_PROVIDER: offline
+      RAG_ENVIRONMENT: development
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -31,7 +31,7 @@ jobs:
       - run: docker build -t rag-system .
       - name: The container starts and answers
         run: |
-          docker run -d --name rag -p 8000:8000 -e RAG_PROVIDER=offline -e RAG_API_KEYS=ci rag-system
+          docker run -d --name rag -p 8000:8000 -e RAG_CHAT_MODELS=offline/quoting -e RAG_API_KEYS=ci rag-system
           for i in $(seq 20); do curl -fs localhost:8000/healthz && break; sleep 1; done
           curl -fsS -H "Authorization: Bearer ci" -F "file=@documents/doc_15_series_b_announcement.txt" localhost:8000/v1/documents
           curl -fsS -H "Authorization: Bearer ci" -H "Content-Type: application/json" \

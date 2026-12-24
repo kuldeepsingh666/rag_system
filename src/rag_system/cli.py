@@ -1,4 +1,4 @@
-"""Command line: rag ingest, rag ask, rag eval, rag serve."""
+"""Command line: rag ingest, ask, models, eval, reindex, serve."""
 
 import argparse
 import sys
@@ -7,11 +7,13 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from rag_system.catalog import choose_embedder, describe
 from rag_system.errors import RagError
 from rag_system.evaluate import compare_search, load_questions, score_answers, search_by_kind
 from rag_system.loading import SUPPORTED_TYPES
-from rag_system.service import RagService
+from rag_system.service import RagService, match_vectors
 from rag_system.settings import Settings
+from rag_system.store import Store
 
 
 def ingest(service: RagService, folder: Path) -> int:
@@ -30,14 +32,22 @@ def ingest(service: RagService, folder: Path) -> int:
     return 1 if failed or not files else 0
 
 
-def ask(service: RagService, question: str) -> int:
-    answer = service.ask(question)
+def ask(service: RagService, question: str, model: str | None) -> int:
+    answer = service.ask(question, model)
     if not answer.statements:
         print(answer.answer)
     for statement in answer.statements:
         print(statement.text)
         for citation in statement.citations:
             print(f'    {citation.document}: "{citation.quote}"')
+    return 0
+
+
+def list_models(service: RagService) -> int:
+    for model_id in service.models:
+        mark = "  default" if model_id == service.default_model else ""
+        print(f"{model_id:32} {describe(model_id).name}{mark}")
+    print(f"\nembedding model: {service.embedder.id if service.embedder else 'none'}")
     return 0
 
 
@@ -51,23 +61,31 @@ def evaluate(settings: Settings, args: argparse.Namespace) -> int:
                 service.add_document(file.name, file.read_bytes())
 
         k = settings.top_k
+        embedder = service.embedder.id if service.embedder else "none"
         print(f"{len(questions)} questions, {len(service.index().chunks)} passages, top {k}")
-        print(f"embeddings: {service.embedder.name}, answers: {service.model.name}\n")
+        print(f"embedding model: {embedder}\n")
         print(f"{'search':16}{'evidence found':>16}{'all found':>12}{'first hit':>12}")
         scores = compare_search(service, questions, k)
         for name, score in scores.items():
             print(f"{name:16}{score.recall:>16.1%}{score.complete:>12.1%}{score.first_hit:>12.2f}")
-        print("\nhybrid, by kind of question")
-        for kind, recall in search_by_kind(service, questions, k).items():
-            print(f"{kind:16}{recall:>16.1%}")
-        if args.answers:
-            answers = score_answers(service, questions)
-            print(f"\nanswers with every expected fact   {answers.correct:.1%}")
-            print(f"unanswerable questions declined    {answers.declined:.1%}")
-            print(f"got wrong: {', '.join(answers.wrong) or 'none'}")
-    recall = scores["hybrid"].recall
+        best = "hybrid" if "hybrid" in scores else "keyword"
+        print(f"\n{best}, by kind of question")
+        for kind, found in search_by_kind(service, questions, k).items():
+            print(f"{kind:16}{found:>16.1%}")
+
+        if args.answers or args.model:
+            heads = ("all facts", "declined", "removed", "seconds", "tokens")
+            print(f"\n{'answers':32}" + "".join(f"{head:>11}" for head in heads))
+            for model_id in args.model or [service.default_model]:
+                got = score_answers(service, questions, model_id)
+                print(
+                    f"{model_id:32}{got.correct:>11.1%}{got.declined:>11.1%}"
+                    f"{got.removed:>11}{got.seconds:>11.2f}{got.tokens:>11}"
+                )
+                print(f"  got wrong: {', '.join(got.wrong) or 'none'}")
+    recall = scores[best].recall
     if recall < args.min_recall:
-        print(f"\nHybrid recall {recall:.1%} is below {args.min_recall:.1%}.", file=sys.stderr)
+        print(f"\n{best} found {recall:.1%}, below {args.min_recall:.1%}.", file=sys.stderr)
         return 1
     return 0
 
@@ -90,12 +108,18 @@ def main(argv: list[str] | None = None) -> int:
 
     command = commands.add_parser("ask", help="ask a question")
     command.add_argument("question")
+    command.add_argument("--model", help="a model id from `rag models`")
 
-    command = commands.add_parser("eval", help="score search and answers")
+    commands.add_parser("models", help="list the models you can use")
+
+    command = commands.add_parser("eval", help="score search, and compare models")
     command.add_argument("--questions", type=Path, default=Path("evals/questions.jsonl"))
     command.add_argument("--documents", type=Path, default=Path("documents"))
-    command.add_argument("--answers", action="store_true", help="also score written answers")
+    command.add_argument("--answers", action="store_true", help="also score the default model")
+    command.add_argument("--model", action="append", help="score this model; repeat to compare")
     command.add_argument("--min-recall", type=float, default=0.0, help="fail below this (0 to 1)")
+
+    commands.add_parser("reindex", help="index again after changing the embedding model")
 
     command = commands.add_parser("serve", help="run the API and web page")
     command.add_argument("--host", default="127.0.0.1")
@@ -108,10 +132,17 @@ def main(argv: list[str] | None = None) -> int:
             return serve(settings, args.host, args.port)
         if args.command == "eval":
             return evaluate(settings, args)
+        if args.command == "reindex":
+            embedder = choose_embedder(settings.embedding_model, settings.access())
+            count = match_vectors(Store(settings.database), embedder, rebuild=True)
+            print(f"Indexed {count} passages again with {embedder.id if embedder else 'none'}.")
+            return 0
         service = RagService.from_settings(settings)
         if args.command == "ingest":
             return ingest(service, args.path)
-        return ask(service, args.question)
+        if args.command == "models":
+            return list_models(service)
+        return ask(service, args.question, args.model)
     except ValidationError as error:
         for problem in error.errors():
             print(problem["msg"].removeprefix("Value error, "), file=sys.stderr)

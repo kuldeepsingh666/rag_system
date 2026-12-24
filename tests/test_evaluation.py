@@ -3,9 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ROOT
+from conftest import ROOT, LetterEmbedder
 from rag_system.cli import main
 from rag_system.evaluate import compare_search, load_questions
+from rag_system.quoting import QuotingModel
 from rag_system.service import RagService
 from rag_system.settings import Settings
 
@@ -35,7 +36,16 @@ def test_every_evidence_line_fits_inside_some_passage(service: RagService) -> No
     for question in QUESTIONS:
         for need in question.evidence:
             assert any(e.document == c.document and e.text in c.text for e in need for c in chunks)
-    assert compare_search(service, QUESTIONS, 6)["hybrid"].recall >= 0.85
+    scores = compare_search(service, QUESTIONS, 6)
+    assert list(scores) == ["keyword", "keyword + plan"]
+    assert scores["keyword"].recall >= 0.85
+
+
+def test_every_kind_of_search_is_scored_when_there_are_embeddings(database: Path) -> None:
+    service = RagService(database, [QuotingModel()], LetterEmbedder())
+    service.add_document("doc_01.txt", (DOCUMENTS / "doc_01_techventure_overview.txt").read_bytes())
+    scores = compare_search(service, QUESTIONS[:3], 6)
+    assert list(scores) == ["keyword", "vector", "hybrid", "hybrid + plan"]
 
 
 def test_command_line(
@@ -49,16 +59,22 @@ def test_command_line(
     assert main(["ask", "Which firm led the Series B round?"]) == 0
     assert "Summit Partners" in capsys.readouterr().out
     folders = ["--documents", str(DOCUMENTS), "--questions", str(ROOT / "evals/questions.jsonl")]
-    assert main(["eval", "--min-recall", "0.85", *folders]) == 0
+    assert main(["eval", "--min-recall", "0.85", "--model", "offline/quoting", *folders]) == 0
+    assert "all facts" in capsys.readouterr().out
     assert main(["eval", "--min-recall", "1", *folders]) == 1
+    assert main(["models"]) == 0
+    assert "offline/quoting" in capsys.readouterr().out
+    assert main(["ask", "Anything?", "--model", "openai/none"]) == 2
+    assert "Choose from: offline/quoting" in capsys.readouterr().err
+    assert main(["reindex"]) == 0
     assert main(["ingest", str(tmp_path / "nothing")]) == 1
 
 
-def test_missing_key_is_explained(
+def test_missing_model_is_explained(
     make_settings: Callable[..., Settings],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("rag_system.cli.Settings", lambda: make_settings(provider="openai"))
+    monkeypatch.setattr("rag_system.cli.Settings", lambda: make_settings(environment="production"))
     assert main(["ask", "Anything?"]) == 2
-    assert "RAG_PROVIDER=offline" in capsys.readouterr().err
+    assert "RAG_CHAT_MODELS=offline/quoting" in capsys.readouterr().err

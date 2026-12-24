@@ -3,21 +3,26 @@
 import hashlib
 import logging
 import threading
+import time
 from collections.abc import Sequence
-from typing import Any, Literal, TypedDict
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
-from langgraph.graph import END, START, StateGraph
-
+from rag_system.catalog import choose_embedder, choose_models
 from rag_system.chunking import split_text
-from rag_system.errors import UnreadableDocument
+from rag_system.embeddings import Embedder
+from rag_system.errors import EmbeddingMismatch, NotConfigured, UnknownModel, UnreadableDocument
+from rag_system.graph import END, START, StateGraph
+from rag_system.llm import LanguageModel
 from rag_system.loading import clean_name, read_text, title_of
-from rag_system.metrics import ANSWERS, REMOVED
-from rag_system.models import Answer, Document, Draft, Passage, Statement
-from rag_system.providers import Embedder, LanguageModel, build_providers
+from rag_system.models import Answer, Document, Draft, Passage, Statement, Tuning, Usage
+from rag_system.quoting import QuotingModel
 from rag_system.search import SearchIndex, fuse
-from rag_system.settings import Settings
-from rag_system.store import Store
+from rag_system.store import Store, StoredChunk
 from rag_system.verify import verify
+
+if TYPE_CHECKING:
+    from rag_system.settings import Settings
 
 log = logging.getLogger(__name__)
 
@@ -28,27 +33,85 @@ NO_ANSWER = "The documents don't contain enough information to answer this."
 
 class AskState(TypedDict, total=False):
     question: str
+    model: LanguageModel
     searches: list[str]
     passages: list[Passage]
     draft: Draft
     statements: list[Statement]
     problems: list[str]
     attempts: int
+    usage: Usage
+
+
+def embed_chunks(embedder: Embedder | None, chunks: Sequence[StoredChunk]) -> list[bytes]:
+    if embedder is None:
+        return [b""] * len(chunks)
+    # The title goes with each passage, so "Pricing" is found as "InsightEngine pricing".
+    vectors = embedder.embed([f"{chunk.title}\n{chunk.text}" for chunk in chunks])
+    return [vector.tobytes() for vector in vectors]
+
+
+def match_vectors(store: Store, embedder: Embedder | None, rebuild: bool = False) -> int:
+    """Make sure stored vectors and new ones come from the same model.
+
+    Vectors from different models can't be compared. Returns how many were rebuilt.
+    """
+    wanted, stored = embedder.id if embedder else "", store.embedder()
+    if wanted == stored:
+        return 0
+    chunks = store.load()[1]
+    if chunks and not rebuild:
+        raise EmbeddingMismatch(
+            f"The documents were indexed with {stored or 'no embedding model'}, but the settings "
+            f"ask for {wanted or 'none'}. Run `rag reindex` to index them again."
+        )
+    store.replace_vectors(wanted, embed_chunks(embedder, chunks))
+    return len(chunks)
 
 
 class RagService:
-    def __init__(self, settings: Settings, embedder: Embedder, model: LanguageModel) -> None:
-        self.settings = settings
+    def __init__(
+        self,
+        database: Path,
+        models: Sequence[LanguageModel],
+        embedder: Embedder | None = None,
+        tuning: Tuning | None = None,
+    ) -> None:
+        self.models = {model.id: model for model in models}
         self.embedder = embedder
-        self.model = model
-        self.store = Store(settings.database, embedder.name, embedder.dimensions)
+        self.tuning = tuning or Tuning()
+        self.store = Store(database)
+        match_vectors(self.store, embedder)
         self._loading = threading.Lock()
         self._index = SearchIndex(*self.store.load())
         self._graph = self._build_graph()
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "RagService":
-        return cls(settings, *build_providers(settings))
+    def from_settings(cls, settings: "Settings") -> "RagService":
+        """Build the service with every model the settings allow."""
+        access = settings.access()
+        models = choose_models(settings.chat_models, access)
+        if not models:
+            if settings.environment == "production":
+                from rag_system.settings import NO_MODEL
+
+                raise NotConfigured(NO_MODEL)
+            models = [QuotingModel()]
+        embedder = choose_embedder(settings.embedding_model, access)
+        return cls(settings.database, models, embedder, settings)
+
+    # Models
+
+    @property
+    def default_model(self) -> str:
+        return next(iter(self.models))
+
+    def model(self, model_id: str | None) -> LanguageModel:
+        found = self.models.get(model_id or self.default_model)
+        if found is None:
+            choices = ", ".join(self.models)
+            raise UnknownModel(f"There is no model {model_id!r} here. Choose from: {choices}.")
+        return found
 
     # Documents
 
@@ -62,10 +125,12 @@ class RagService:
             return self.store.document(document_id), False
         text = read_text(name, data)
         title = title_of(text)
-        spans = split_text(text, self.settings.chunk_chars, self.settings.chunk_overlap_chars)
-        # The title goes with each passage, so "Pricing" is found as "InsightEngine pricing".
-        vectors = self.embedder.embed([f"{title}\n{text[s.start : s.end]}" for s in spans])
-        self.store.save(document_id, name, title, text, spans, vectors)
+        spans = split_text(text, self.tuning.chunk_chars, self.tuning.chunk_overlap_chars)
+        chunks = [
+            StoredChunk(document_id, name, title, text[s.start : s.end], s.start, s.end)
+            for s in spans
+        ]
+        self.store.save(document_id, name, title, text, spans, embed_chunks(self.embedder, chunks))
         log.info("document saved", extra={"document": name, "chunks": len(spans)})
         return self.store.document(document_id), True
 
@@ -85,17 +150,18 @@ class RagService:
     def search(
         self, queries: Sequence[str], k: int | None = None, mode: SearchMode = "hybrid"
     ) -> list[Passage]:
+        """Find passages. Without an embedding model, every mode searches by keyword."""
         index = self.index()
         if not index.chunks:
             return []
-        depth = self.settings.candidates
+        depth = self.tuning.candidates
         rankings: list[list[int]] = []
-        if mode != "vector":
+        if mode != "vector" or self.embedder is None:
             rankings += [index.by_keyword(query, depth) for query in queries]
-        if mode != "keyword":
+        if mode != "keyword" and self.embedder is not None:
             rankings += [index.by_vector(v, depth) for v in self.embedder.embed(queries)]
         passages = []
-        for number, (position, score) in enumerate(fuse(rankings)[: k or self.settings.top_k], 1):
+        for number, (position, score) in enumerate(fuse(rankings)[: k or self.tuning.top_k], 1):
             chunk = index.chunks[position]
             passages.append(
                 Passage(
@@ -112,22 +178,24 @@ class RagService:
 
     # Questions
 
-    def ask(self, question: str) -> Answer:
-        state: dict[str, Any] = self._graph.invoke({"question": question, "attempts": 0})
+    def ask(self, question: str, model_id: str | None = None) -> Answer:
+        model = self.model(model_id)
+        started = time.perf_counter()
+        state: dict[str, Any] = self._graph.invoke(
+            {"question": question, "model": model, "attempts": 0, "usage": Usage()}
+        )
         statements: list[Statement] = state.get("statements", [])
-        removed = len(state.get("problems", []))
-        answer = Answer(
+        return Answer(
             status="answered" if statements else "insufficient_evidence",
             answer=" ".join(s.text for s in statements) if statements else NO_ANSWER,
             statements=statements,
             passages=state["passages"],
             searches=state["searches"],
-            removed_statements=removed,
-            model=self.model.name,
+            removed_statements=len(state.get("problems", [])),
+            model=model.id,
+            usage=state["usage"],
+            seconds=round(time.perf_counter() - started, 2),
         )
-        ANSWERS.labels(answer.status).inc()
-        REMOVED.inc(removed)
-        return answer
 
     def _build_graph(self) -> Any:
         graph = StateGraph(AskState)
@@ -143,17 +211,22 @@ class RagService:
         return graph.compile()
 
     def _plan(self, state: AskState) -> AskState:
+        planned, usage = state["model"].plan(state["question"])
         # Always search for the question itself too, in case the plan drops something.
-        searches = [state["question"], *self.model.plan(state["question"])]
-        return {"searches": list(dict.fromkeys(searches))}
+        searches = list(dict.fromkeys([state["question"], *planned]))
+        return {"searches": searches, "usage": state["usage"] + usage}
 
     def _retrieve(self, state: AskState) -> AskState:
         return {"passages": self.search(state["searches"])}
 
     def _write(self, state: AskState) -> AskState:
         feedback = "\n".join(state.get("problems", []))
-        draft = self.model.draft(state["question"], state["passages"], feedback)
-        return {"draft": draft, "attempts": state["attempts"] + 1}
+        draft, usage = state["model"].draft(state["question"], state["passages"], feedback)
+        return {
+            "draft": draft,
+            "attempts": state["attempts"] + 1,
+            "usage": state["usage"] + usage,
+        }
 
     def _check(self, state: AskState) -> AskState:
         draft = state["draft"]

@@ -3,7 +3,33 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Tuning(BaseModel):
+    """How documents are split and searched."""
+
+    chunk_chars: int = Field(default=800, ge=200, le=8000)
+    chunk_overlap_chars: int = Field(default=150, ge=0)
+    top_k: int = Field(default=6, ge=1, le=20)
+    candidates: int = Field(default=30, ge=5, le=200)
+
+
+class ModelInfo(BaseModel):
+    id: str
+    name: str
+    provider: str
+
+
+class Usage(BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def __add__(self, other: "Usage") -> "Usage":
+        return Usage(
+            input_tokens=self.input_tokens + other.input_tokens,
+            output_tokens=self.output_tokens + other.output_tokens,
+        )
 
 
 class Document(BaseModel):
@@ -51,6 +77,8 @@ class Answer(BaseModel):
     searches: list[str]
     removed_statements: int
     model: str
+    usage: Usage
+    seconds: float
 
 
 # What the language model must return. These become a strict JSON schema, so every

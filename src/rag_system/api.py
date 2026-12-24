@@ -24,9 +24,10 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from rag_system import __version__
+from rag_system.catalog import describe
 from rag_system.errors import RagError
-from rag_system.metrics import LATENCY, REQUESTS
-from rag_system.models import Answer, Document, Passage
+from rag_system.metrics import LATENCY, REQUESTS, record
+from rag_system.models import Answer, Document, ModelInfo, Passage
 from rag_system.service import RagService, SearchMode
 from rag_system.settings import Settings
 
@@ -39,6 +40,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max
 
 class AskRequest(BaseModel):
     question: Text
+    model: str | None = Field(default=None, description="An id from /v1/models")
 
 
 class SearchRequest(BaseModel):
@@ -130,7 +132,15 @@ v1 = APIRouter(prefix="/v1", dependencies=[Depends(guard)])
 @v1.post("/ask", tags=["Questions"])
 def ask(body: AskRequest, service: Service) -> Answer:
     """Answer a question, with quotes checked against the documents."""
-    return service.ask(body.question)
+    answer = service.ask(body.question, body.model)
+    record(answer)
+    return answer
+
+
+@v1.get("/models", tags=["Questions"])
+def list_models(service: Service) -> list[ModelInfo]:
+    """The models that can answer. The first one is used if a question doesn't name one."""
+    return [describe(model_id) for model_id in service.models]
 
 
 @v1.post("/search", tags=["Questions"])
@@ -228,7 +238,9 @@ def create_app(settings: Settings | None = None, service: RagService | None = No
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.service = service or RagService.from_settings(settings)
-        log.info("ready", extra={"model": app.state.service.model.name})
+        ready: RagService = app.state.service
+        embedder = ready.embedder.id if ready.embedder else "none"
+        log.info("ready", extra={"models": list(ready.models), "embedding_model": embedder})
         yield
 
     app = FastAPI(title="rag_system", version=__version__, lifespan=lifespan)
@@ -245,7 +257,7 @@ def create_app(settings: Settings | None = None, service: RagService | None = No
     @app.get("/healthz", tags=["Operations"])
     def health(service: Service) -> dict[str, str | int]:
         """Reads the database, so it fails if the service can't."""
-        return {"status": "ok", "revision": service.store.revision(), "model": service.model.name}
+        return {"status": "ok", "revision": service.store.revision()}
 
     @app.get("/metrics", tags=["Operations"], dependencies=[Depends(guard)])
     def metrics() -> Response:

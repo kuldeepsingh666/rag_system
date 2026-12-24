@@ -1,0 +1,7 @@
+// Hosts the browser demo on Cloudflare: npx wrangler deploy
+{
+  "name": "rag-system",
+  "compatibility_date": "2026-12-01",
+  "build": { "command": "python3 scripts/build_demo.py" },
+  "assets": { "directory": "./site" }
+}

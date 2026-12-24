@@ -38,6 +38,9 @@ class SearchScore(BaseModel):
 class AnswerScore(BaseModel):
     correct: float  # answerable questions whose answer has every expected fact
     declined: float  # unanswerable questions that were turned down
+    removed: int  # statements that failed a check and were left out
+    seconds: float  # average time for one question
+    tokens: int  # average tokens for one question, input and output
     wrong: list[str]
 
 
@@ -68,12 +71,16 @@ def score_search(questions: list[Question], search: Callable[[str], list[Passage
 def compare_search(
     service: RagService, questions: list[Question], k: int
 ) -> dict[str, SearchScore]:
+    """Score each kind of search the service can do, and the best one with planning."""
     modes: tuple[SearchMode, ...] = ("keyword", "vector", "hybrid")
+    if service.embedder is None:
+        modes = ("keyword",)
     scores: dict[str, SearchScore] = {}
     for mode in modes:
         scores[mode] = score_search(questions, partial(_search_once, service, k, mode))
-    scores["hybrid + plan"] = score_search(
-        questions, lambda q: service.search([q, *service.model.plan(q)], k)
+    plan = service.model(None).plan
+    scores[f"{modes[-1]} + plan"] = score_search(
+        questions, lambda q: service.search([q, *plan(q)[0]], k)
     )
     return scores
 
@@ -93,10 +100,13 @@ def search_by_kind(service: RagService, questions: list[Question], k: int) -> di
     }
 
 
-def score_answers(service: RagService, questions: list[Question]) -> AnswerScore:
-    correct, declined, wrong = [], [], []
+def score_answers(
+    service: RagService, questions: list[Question], model_id: str | None = None
+) -> AnswerScore:
+    correct, declined, wrong, answers = [], [], [], []
     for question in questions:
-        answer = service.ask(question.question)
+        answer = service.ask(question.question, model_id)
+        answers.append(answer)
         if question.evidence:
             text = answer.answer.casefold()
             good = answer.status == "answered" and all(
@@ -109,4 +119,11 @@ def score_answers(service: RagService, questions: list[Question]) -> AnswerScore
             declined.append(good)
         if not good:
             wrong.append(question.id)
-    return AnswerScore(correct=fmean(correct), declined=fmean(declined), wrong=wrong)
+    return AnswerScore(
+        correct=fmean(correct),
+        declined=fmean(declined),
+        removed=sum(answer.removed_statements for answer in answers),
+        seconds=fmean(answer.seconds for answer in answers),
+        tokens=round(fmean(a.usage.input_tokens + a.usage.output_tokens for a in answers)),
+        wrong=wrong,
+    )

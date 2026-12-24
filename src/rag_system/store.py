@@ -5,16 +5,14 @@ so they can't drift out of step with it, and a crash can't leave half a save beh
 """
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import numpy as np
-
 from rag_system.chunking import Span
-from rag_system.errors import DocumentNotFound, EmbeddingMismatch
+from rag_system.errors import DocumentNotFound
 from rag_system.models import Document
 
 SCHEMA = """
@@ -54,24 +52,15 @@ class StoredChunk:
 
 
 class Store:
-    def __init__(self, path: Path, embedder: str, dimensions: int) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
-        self.dimensions = dimensions
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
         with self._connect() as db:
-            wanted = f"{embedder}/{dimensions}"
-            db.execute("INSERT OR IGNORE INTO meta VALUES ('embedder', ?)", (wanted,))
+            db.execute("INSERT OR IGNORE INTO meta VALUES ('embedder', '')")
             db.execute("INSERT OR IGNORE INTO meta VALUES ('revision', '0')")
-            found = db.execute("SELECT value FROM meta WHERE key = 'embedder'").fetchone()[0]
-        if found != wanted:
-            raise EmbeddingMismatch(
-                f"{path} was built with {found}, but the settings ask for {wanted}. "
-                "Vectors from different models can't be compared. "
-                "Use a new RAG_DATABASE and ingest the documents again."
-            )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -85,8 +74,14 @@ class Store:
             db.close()
 
     def revision(self) -> int:
+        """Goes up with every change, so other processes know when to reload."""
         with self._connect() as db:
-            return int(db.execute("SELECT value FROM meta WHERE key = 'revision'").fetchone()[0])
+            return int(_meta(db, "revision"))
+
+    def embedder(self) -> str:
+        """The embedding model that made the stored vectors. Empty if there are none."""
+        with self._connect() as db:
+            return _meta(db, "embedder")
 
     def documents(self) -> list[Document]:
         with self._connect() as db:
@@ -119,7 +114,7 @@ class Store:
         title: str,
         text: str,
         spans: list[Span],
-        vectors: np.ndarray,
+        vectors: Sequence[bytes],
     ) -> None:
         """Add a document, replacing any earlier version with the same name."""
         now = datetime.now(UTC).isoformat()
@@ -132,7 +127,7 @@ class Store:
             db.executemany(
                 "INSERT INTO chunks (document_id, start, end, vector) VALUES (?, ?, ?, ?)",
                 [
-                    (document_id, span.start, span.end, vector.astype(np.float32).tobytes())
+                    (document_id, span.start, span.end, vector)
                     for span, vector in zip(spans, vectors, strict=True)
                 ],
             )
@@ -144,13 +139,20 @@ class Store:
                 raise DocumentNotFound(f"There is no document with id {document_id}.")
             self._bump(db)
 
-    def load(self) -> tuple[int, list[StoredChunk], np.ndarray]:
+    def replace_vectors(self, embedder: str, vectors: Sequence[bytes]) -> None:
+        """Swap every vector at once. `vectors` is in the order that `load` returns chunks."""
+        with self._connect() as db:
+            ids = [row["id"] for row in db.execute("SELECT id FROM chunks ORDER BY id")]
+            pairs = list(zip(vectors, ids, strict=True))
+            db.executemany("UPDATE chunks SET vector = ? WHERE id = ?", pairs)
+            db.execute("UPDATE meta SET value = ? WHERE key = 'embedder'", (embedder,))
+            self._bump(db)
+
+    def load(self) -> tuple[int, list[StoredChunk], list[bytes]]:
         """Read everything search needs, as of a single revision."""
         with self._connect() as db:
             db.execute("BEGIN")
-            revision = int(
-                db.execute("SELECT value FROM meta WHERE key = 'revision'").fetchone()[0]
-            )
+            revision = int(_meta(db, "revision"))
             documents = {row["id"]: row for row in db.execute("SELECT * FROM documents")}
             rows = db.execute("SELECT * FROM chunks ORDER BY id").fetchall()
         chunks = []
@@ -167,10 +169,12 @@ class Store:
                     row["end"],
                 )
             )
-        joined = b"".join(row["vector"] for row in rows)
-        vectors = np.frombuffer(joined, dtype=np.float32).reshape(-1, self.dimensions)
-        return revision, chunks, vectors
+        return revision, chunks, [row["vector"] for row in rows]
 
     @staticmethod
     def _bump(db: sqlite3.Connection) -> None:
         db.execute("UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision'")
+
+
+def _meta(db: sqlite3.Connection, key: str) -> str:
+    return str(db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()[0])

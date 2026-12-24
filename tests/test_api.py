@@ -64,13 +64,29 @@ def test_bad_questions_are_refused(client: TestClient, question: str) -> None:
     assert response.json()["error"]["message"].startswith("question: ")
 
 
+def test_models_can_be_listed_and_chosen(make_settings: Make) -> None:
+    with TestClient(create_app(make_settings(chat_models="offline/quoting"))) as client:
+        models = client.get("/v1/models").json()
+        assert [model["id"] for model in models] == ["offline/quoting"]
+        client.post("/v1/documents", files=REPORT)
+        body = {"question": "What was revenue in 2022?", "model": "offline/quoting"}
+        assert client.post("/v1/ask", json=body).json()["model"] == "offline/quoting"
+        refused = client.post("/v1/ask", json={**body, "model": "openai/gpt-6-luna"})
+        assert refused.status_code == 422
+        assert refused.json()["error"]["code"] == "unknown_model"
+
+
 def test_unknown_document_is_404(client: TestClient) -> None:
     assert client.get("/v1/documents/none/text").json()["error"]["code"] == "document_not_found"
     assert client.delete("/v1/documents/none").status_code == 404
 
 
 def test_key_is_required_everywhere_but_health_and_the_page(make_settings: Make) -> None:
-    app = create_app(make_settings(environment="production", api_keys="first, second"))
+    app = create_app(
+        make_settings(
+            environment="production", api_keys="first, second", chat_models="offline/quoting"
+        )
+    )
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
         assert client.get("/").status_code == 200
@@ -84,6 +100,12 @@ def test_key_is_required_everywhere_but_health_and_the_page(make_settings: Make)
 def test_production_refuses_to_start_without_keys(make_settings: Make) -> None:
     with pytest.raises(RagError, match="RAG_API_KEYS"):
         create_app(make_settings(environment="production"))
+
+
+def test_production_refuses_to_start_without_a_model(make_settings: Make) -> None:
+    app = create_app(make_settings(environment="production", api_keys="k"))
+    with pytest.raises(RagError, match="No model is set up"), TestClient(app):
+        pass
 
 
 def test_rate_limit(make_settings: Make) -> None:
@@ -109,8 +131,8 @@ def test_rate_limiter_refills_and_forgets_old_callers(monkeypatch: pytest.Monkey
 def test_model_outage_is_503_and_other_failures_hide_details(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail_with(error: Exception) -> Callable[[str], None]:
-        def fail(_: str) -> None:
+    def fail_with(error: Exception) -> Callable[..., None]:
+        def fail(*_: object) -> None:
             raise error
 
         return fail
@@ -140,7 +162,9 @@ def test_logs_are_json_and_leave_out_the_question(
 
 def test_metrics_use_routes_not_ids(client: TestClient) -> None:
     client.get("/v1/documents/some-id/text")
+    client.post("/v1/ask", json={"question": "Anything at all?"})
     body = client.get("/metrics").text
+    assert 'rag_answers_total{model="offline/quoting",status="insufficient_evidence"}' in body
     assert 'route="/v1/documents/{document_id}/text"' in body
     assert "some-id" not in body
 
@@ -148,5 +172,6 @@ def test_metrics_use_routes_not_ids(client: TestClient) -> None:
 def test_page_has_a_strict_content_policy(client: TestClient) -> None:
     page = client.get("/")
     assert "default-src 'self'" in page.headers["content-security-policy"]
-    assert "<script src=" in page.text
-    assert client.get("/static/app.js").status_code == 200
+    for file in ("app.js", "connection.js", "dialog.js", "style.css", "icon.svg"):
+        assert client.get(f"/static/{file}").status_code == 200
+    assert 'src="static/app.js"' in page.text

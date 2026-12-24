@@ -26,6 +26,18 @@ class ModelUnavailable(RagError):
     code = "model_unavailable"
 
 
+class KeyRefused(ModelUnavailable):
+    code = "key_refused"
+
+
+class UnknownModel(RagError):
+    status = 422
+    code = "unknown_model"
+
+
+class NotConfigured(RagError):
+    code = "not_configured"
+
+
 class EmbeddingMismatch(RagError):
-    status = 500
     code = "embedding_mismatch"

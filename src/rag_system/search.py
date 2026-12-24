@@ -5,11 +5,13 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from functools import cached_property
+from typing import TYPE_CHECKING
 
-import faiss
-import numpy as np
-
+from rag_system.embeddings import Vector
 from rag_system.store import StoredChunk
+
+if TYPE_CHECKING:
+    from rag_system.vectors import VectorIndex
 
 STOPWORDS = frozenset(
     [
@@ -107,25 +109,27 @@ class KeywordIndex:
 class SearchIndex:
     """An in-memory snapshot of the store. It never changes, so searches need no locks."""
 
-    def __init__(self, revision: int, chunks: list[StoredChunk], vectors: np.ndarray) -> None:
+    def __init__(self, revision: int, chunks: list[StoredChunk], vectors: list[bytes]) -> None:
         self.revision = revision
         self.chunks = chunks
-        self._vectors = faiss.IndexFlatIP(vectors.shape[1])
-        if len(vectors):
-            self._vectors.add(vectors)
+        self._raw_vectors = vectors
 
     @cached_property
     def keywords(self) -> KeywordIndex:
         return KeywordIndex([f"{chunk.title}\n{chunk.text}" for chunk in self.chunks])
 
+    @cached_property
+    def vectors(self) -> "VectorIndex":
+        # Imported here so that keyword search works where FAISS isn't installed.
+        from rag_system.vectors import VectorIndex
+
+        return VectorIndex(self._raw_vectors)
+
     def by_keyword(self, query: str, k: int) -> list[int]:
         return self.keywords.search(query, k)
 
-    def by_vector(self, vector: np.ndarray, k: int) -> list[int]:
-        if not self.chunks:
-            return []
-        _, found = self._vectors.search(vector.reshape(1, -1), min(k, len(self.chunks)))
-        return [int(position) for position in found[0] if position >= 0]
+    def by_vector(self, vector: Vector, k: int) -> list[int]:
+        return self.vectors.search(vector, k) if self.chunks else []
 
 
 def fuse(rankings: Iterable[Sequence[int]], constant: int = 60) -> list[tuple[int, float]]:

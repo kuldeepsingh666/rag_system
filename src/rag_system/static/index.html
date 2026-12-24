@@ -4,24 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ask your documents</title>
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="static/style.css">
 </head>
 <body>
 <header>
   <h1>Ask your documents</h1>
-  <p id="mode"></p>
+  <p id="note">Every quote is checked against its document before you see it.</p>
 </header>
 <main>
   <section class="ask" aria-label="Question and answer">
     <form id="ask">
       <label for="question">Question</label>
-      <textarea id="question" rows="2" maxlength="1000" required placeholder="Who led the Series B round?"></textarea>
-      <button>Ask</button>
+      <textarea id="question" rows="2" maxlength="1000" required></textarea>
+      <div class="row">
+        <button>Ask</button>
+        <div class="pick">
+          <label for="model">Model</label>
+          <select id="model"></select>
+        </div>
+      </div>
+      <div id="examples" class="examples"></div>
     </form>
     <p id="status" role="status"></p>
     <ol id="statements"></ol>
-    <p id="removed" class="quiet"></p>
+    <p id="about" class="quiet"></p>
   </section>
 
   <section class="source" aria-label="Source document">
@@ -34,19 +41,23 @@
     <form id="upload">
       <label for="file">Add a .txt, .md or .pdf file</label>
       <input id="file" type="file" accept=".txt,.md,.pdf" required>
-      <button>Add document</button>
+      <div class="row"><button>Add document</button></div>
     </form>
     <p id="upload-status" role="status"></p>
     <ul id="documents"></ul>
   </section>
 </main>
-<dialog id="login">
-  <form id="login-form" method="dialog">
-    <label for="key">API key</label>
+<dialog id="key-dialog" aria-labelledby="key-label">
+  <form method="dialog">
+    <label for="key" id="key-label"></label>
     <input id="key" type="password" autocomplete="off" required>
-    <button>Continue</button>
+    <p id="key-note" class="quiet"></p>
+    <div class="row">
+      <button value="ok">Continue</button>
+      <button value="cancel" class="plain" formnovalidate>Cancel</button>
+    </div>
   </form>
 </dialog>
-<script src="/static/app.js" type="module"></script>
+<script src="static/app.js" type="module"></script>
 </body>
 </html>
