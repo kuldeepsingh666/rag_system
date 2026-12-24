@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask your documents</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>Ask your documents</h1>
+  <p id="mode"></p>
+</header>
+<main>
+  <section class="ask" aria-label="Question and answer">
+    <form id="ask">
+      <label for="question">Question</label>
+      <textarea id="question" rows="2" maxlength="1000" required placeholder="Who led the Series B round?"></textarea>
+      <button>Ask</button>
+    </form>
+    <p id="status" role="status"></p>
+    <ol id="statements"></ol>
+    <p id="removed" class="quiet"></p>
+  </section>
+
+  <section class="source" aria-label="Source document">
+    <h2 id="source-name">Source</h2>
+    <pre id="source-text" tabindex="0">Choose a quote to see it in its document.</pre>
+  </section>
+
+  <section class="documents" aria-label="Documents">
+    <h2>Documents</h2>
+    <form id="upload">
+      <label for="file">Add a .txt, .md or .pdf file</label>
+      <input id="file" type="file" accept=".txt,.md,.pdf" required>
+      <button>Add document</button>
+    </form>
+    <p id="upload-status" role="status"></p>
+    <ul id="documents"></ul>
+  </section>
+</main>
+<dialog id="login">
+  <form id="login-form" method="dialog">
+    <label for="key">API key</label>
+    <input id="key" type="password" autocomplete="off" required>
+    <button>Continue</button>
+  </form>
+</dialog>
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>

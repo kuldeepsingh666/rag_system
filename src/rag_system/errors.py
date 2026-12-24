@@ -1,0 +1,31 @@
+"""Errors that callers can act on. The API turns each one into a clear response."""
+
+
+class RagError(Exception):
+    status = 500
+    code = "internal_error"
+
+
+class UnreadableDocument(RagError):
+    status = 422
+    code = "unreadable_document"
+
+
+class UnsupportedFileType(RagError):
+    status = 415
+    code = "unsupported_file_type"
+
+
+class DocumentNotFound(RagError):
+    status = 404
+    code = "document_not_found"
+
+
+class ModelUnavailable(RagError):
+    status = 503
+    code = "model_unavailable"
+
+
+class EmbeddingMismatch(RagError):
+    status = 500
+    code = "embedding_mismatch"

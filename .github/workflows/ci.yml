@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      RAG_PROVIDER: offline
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest --cov=rag_system --cov-fail-under=90
+      - name: Search quality must not drop
+        run: uv run rag eval --answers --min-recall 0.85
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t rag-system .
+      - name: The container starts and answers
+        run: |
+          docker run -d --name rag -p 8000:8000 -e RAG_PROVIDER=offline -e RAG_API_KEYS=ci rag-system
+          for i in $(seq 20); do curl -fs localhost:8000/healthz && break; sleep 1; done
+          curl -fsS -H "Authorization: Bearer ci" -F "file=@documents/doc_15_series_b_announcement.txt" localhost:8000/v1/documents
+          curl -fsS -H "Authorization: Bearer ci" -H "Content-Type: application/json" \
+            -d '{"question": "Which firm led the Series B round?"}' localhost:8000/v1/ask | grep "Summit Partners"
+      - if: failure()
+        run: docker logs rag

@@ -1,0 +1,141 @@
+"""Keyword search, vector search, and a fair way to combine the two."""
+
+import math
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
+from functools import cached_property
+
+import faiss
+import numpy as np
+
+from rag_system.store import StoredChunk
+
+STOPWORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "their",
+        "this",
+        "to",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "you",
+        "your",
+    ]
+)
+
+
+def tokenize(text: str) -> list[str]:
+    """Lower-case words without stopwords, with simple plurals folded together."""
+    words = re.findall(r"\w+", text.casefold())
+    return [
+        word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+        for word in words
+        if word not in STOPWORDS
+    ]
+
+
+class KeywordIndex:
+    """BM25 over an inverted index."""
+
+    def __init__(self, texts: Sequence[str], k1: float = 1.2, b: float = 0.75) -> None:
+        self.size = len(texts)
+        lengths = []
+        self._postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for position, text in enumerate(texts):
+            counts = Counter(tokenize(text))
+            lengths.append(sum(counts.values()))
+            for word, count in counts.items():
+                self._postings[word].append((position, count))
+        average = (sum(lengths) / self.size) if self.size else 0.0
+        self._k1 = k1
+        self._norms = [k1 * (1 - b + b * length / (average or 1)) for length in lengths]
+
+    def contains(self, word: str) -> bool:
+        return word in self._postings
+
+    def rarity(self, word: str) -> float:
+        """Inverse document frequency. A word that never appears scores highest."""
+        found = len(self._postings.get(word, ()))
+        return math.log(1 + (self.size - found + 0.5) / (found + 0.5))
+
+    def search(self, query: str, k: int) -> list[int]:
+        scores: dict[int, float] = defaultdict(float)
+        for word in set(tokenize(query)):
+            rarity = self.rarity(word)
+            for position, count in self._postings.get(word, ()):
+                scores[position] += (
+                    rarity * count * (self._k1 + 1) / (count + self._norms[position])
+                )
+        return sorted(scores, key=lambda position: (-scores[position], position))[:k]
+
+
+class SearchIndex:
+    """An in-memory snapshot of the store. It never changes, so searches need no locks."""
+
+    def __init__(self, revision: int, chunks: list[StoredChunk], vectors: np.ndarray) -> None:
+        self.revision = revision
+        self.chunks = chunks
+        self._vectors = faiss.IndexFlatIP(vectors.shape[1])
+        if len(vectors):
+            self._vectors.add(vectors)
+
+    @cached_property
+    def keywords(self) -> KeywordIndex:
+        return KeywordIndex([f"{chunk.title}\n{chunk.text}" for chunk in self.chunks])
+
+    def by_keyword(self, query: str, k: int) -> list[int]:
+        return self.keywords.search(query, k)
+
+    def by_vector(self, vector: np.ndarray, k: int) -> list[int]:
+        if not self.chunks:
+            return []
+        _, found = self._vectors.search(vector.reshape(1, -1), min(k, len(self.chunks)))
+        return [int(position) for position in found[0] if position >= 0]
+
+
+def fuse(rankings: Iterable[Sequence[int]], constant: int = 60) -> list[tuple[int, float]]:
+    """Reciprocal rank fusion.
+
+    BM25 and cosine scores are on different scales, so this combines positions in each
+    list instead of scores. Results that several searches agree on rise to the top.
+    """
+    scores: dict[int, float] = defaultdict(float)
+    for ranking in rankings:
+        for rank, position in enumerate(ranking, start=1):
+            scores[position] += 1 / (constant + rank)
+    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))
