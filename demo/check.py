@@ -135,7 +135,7 @@ def check_visit(browser: Browser, address: str, phone: bool) -> None:
     for model, header, host in (
         ("openai/gpt-6-luna", "authorization", "api.openai.com"),
         ("anthropic/claude-haiku-5-5", "x-api-key", "api.anthropic.com"),
-        ("google/gemini-4-hydrogen", "authorization", "generativelanguage.googleapis.com"),
+        ("google/gemini-helium", "authorization", "generativelanguage.googleapis.com"),
     ):
         providers.seen.clear()
         providers.refuse_next = True

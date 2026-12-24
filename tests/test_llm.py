@@ -53,7 +53,7 @@ def claude(*texts: str) -> dict[str, Any]:
             chat(DRAFT),
         ),
         (
-            "google/gemini-4-hydrogen",
+            "google/gemini-helium",
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             {"Authorization": "Bearer g-key"},
             chat(DRAFT),

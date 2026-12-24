@@ -54,7 +54,8 @@ PROVIDERS = {
         {
             "claude-haiku-5-5": "Claude Haiku 5.5 (fast)",
             "claude-sonnet-5-6": "Claude Sonnet 5.6 (balanced)",
-            "claude-opus-5-6": "Claude Opus 5.6 (strongest)",
+            "claude-opus-5-6": "Claude Opus 5.6 (strong)",
+            "claude-fable-5-2": "Claude Fable 5.2 (strongest)",
         },
         kind=ClaudeModel,
         headers=_anthropic,
@@ -64,8 +65,8 @@ PROVIDERS = {
         "https://generativelanguage.googleapis.com/v1beta/openai",
         "GEMINI_API_KEY",
         {
-            "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite (fast)",
-            "gemini-4-hydrogen": "Gemini 4 Hydrogen (balanced)",
+            "gemini-helium": "Gemini Helium (fast)",
+            "gemini-4-neon": "Gemini 4 Neon (balanced)",
             "gemini-4-carbon": "Gemini 4 Carbon (strongest)",
         },
         embedding_model="gemini-embedding-001",

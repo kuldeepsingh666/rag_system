@@ -31,8 +31,8 @@ Without a key, the app only quotes the closest matching lines. For written answe
 | Provider | Key | Models |
 | --- | --- | --- |
 | OpenAI | `OPENAI_API_KEY` | `openai/gpt-6-luna`, `openai/gpt-6.2-sol`, `openai/gpt-6.3-astra` |
-| Anthropic | `ANTHROPIC_API_KEY` | `anthropic/claude-haiku-5-5`, `anthropic/claude-sonnet-5-6`, `anthropic/claude-opus-5-6` |
-| Google | `GEMINI_API_KEY` | `google/gemini-3.5-flash-lite`, `google/gemini-4-hydrogen`, `google/gemini-4-carbon` |
+| Anthropic | `ANTHROPIC_API_KEY` | `anthropic/claude-haiku-5-5`, `anthropic/claude-sonnet-5-6`, `anthropic/claude-opus-5-6`, `anthropic/claude-fable-5-2` |
+| Google | `GEMINI_API_KEY` | `google/gemini-helium`, `google/gemini-4-neon`, `google/gemini-4-carbon` |
 | Your own server | `RAG_CUSTOM_URL` | `custom/<name>`, for Ollama, vLLM or anything else with OpenAI's API |
 | None | | `offline/quoting` |
 
