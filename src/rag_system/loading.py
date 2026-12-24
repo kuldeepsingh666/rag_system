@@ -1,6 +1,8 @@
 """Turn an uploaded file into plain text."""
 
-import io
+import os
+import subprocess
+import sys
 import unicodedata
 from pathlib import PurePosixPath
 
@@ -8,6 +10,7 @@ from rag_system.errors import UnreadableDocument, UnsupportedFileType
 
 TEXT_TYPES = {".txt", ".md"}
 SUPPORTED_TYPES = TEXT_TYPES | {".pdf"}
+PDF_SECONDS = 60.0
 
 
 def clean_name(name: str) -> str:
@@ -42,14 +45,24 @@ def _decode(data: bytes) -> str:
 
 
 def _read_pdf(data: bytes) -> str:
-    # Imported here because most documents are text, and this makes starting faster.
-    from pypdf import PdfReader
-    from pypdf.errors import PyPdfError
+    """Read a PDF in a process of its own, so a hostile one can't hang or exhaust the server."""
+    if sys.platform == "emscripten":  # A browser tab can't start processes, and risks only itself.
+        from rag_system.pdf import extract
 
+        return extract(data)
+    # The process gets none of this one's settings, because those include API keys.
+    environment = {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
     try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted and not reader.decrypt(""):
-            raise UnreadableDocument("The PDF is password protected.")
-        return "\n\n".join(page.extract_text() or "" for page in reader.pages)
-    except (PyPdfError, ValueError, KeyError, TypeError, OSError, RecursionError) as error:
-        raise UnreadableDocument("The PDF is damaged or can't be read.") from error
+        done = subprocess.run(
+            [sys.executable, "-m", "rag_system.pdf"],
+            input=data,
+            capture_output=True,
+            env=environment,
+            timeout=PDF_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise UnreadableDocument("The PDF takes too long to read. Try splitting it.") from error
+    if done.returncode == 0:
+        return done.stdout.decode()
+    reason = done.stdout.decode() or "The PDF is damaged or can't be read."
+    raise UnreadableDocument(reason)

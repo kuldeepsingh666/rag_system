@@ -12,8 +12,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -32,6 +34,11 @@ from rag_system.service import RagService, SearchMode
 from rag_system.settings import Settings
 
 STATIC = Path(__file__).parent / "static"
+# Anyone can open these. Everything else needs a key, if there are keys.
+OPEN = frozenset({"/", "/healthz", "/docs", "/docs/oauth2-redirect", "/openapi.json"})
+METHODS = frozenset({"GET", "HEAD", "POST", "DELETE", "PUT", "PATCH", "OPTIONS"})
+MIN_KEY_CHARS = 20
+SMALL_BODY_BYTES = 64 * 1024  # far more than the longest question needs
 request_id: ContextVar[str] = ContextVar("request_id", default="-")
 log = logging.getLogger(__name__)
 
@@ -101,23 +108,65 @@ class RateLimiter:
         return 0.0 if allowed else (1 - tokens) * 60 / self._limit
 
 
-def guard(request: Request) -> None:
-    """Check the API key, then the rate limit."""
+async def refusal(request: Request) -> Response | None:
+    """Turn a request away, or return None to let it in. This runs before the body is read.
+
+    FastAPI reads a whole upload before it runs a route's own checks. If the key were checked
+    there, someone without one could still fill the server's memory and disk.
+    """
     settings: Settings = request.app.state.settings
-    caller = request.client.host if request.client else "unknown"
-    if settings.keys:
-        scheme, _, sent = request.headers.get("authorization", "").partition(" ")
-        matches = [hmac.compare_digest(sent.strip().encode(), k.encode()) for k in settings.keys]
-        if scheme.lower() != "bearer" or not any(matches):
-            raise HTTPException(
-                401, "Send a valid API key as a bearer token.", {"WWW-Authenticate": "Bearer"}
-            )
-        caller = f"key-{matches.index(True)}"
-    wait = request.app.state.limiter.wait_seconds(caller)
-    if wait:
-        raise HTTPException(
-            429, "Too many requests. Try again shortly.", {"Retry-After": str(int(wait) + 1)}
-        )
+    path = request.scope["path"]
+    if path not in OPEN and not path.startswith("/static/"):
+        caller = request.client.host if request.client else "unknown"
+        if settings.keys:
+            scheme, _, sent = request.headers.get("authorization", "").partition(" ")
+            sent_key = sent.strip().encode()
+            matches = [hmac.compare_digest(sent_key, key.encode()) for key in settings.keys]
+            if scheme.lower() != "bearer" or not any(matches):
+                message = "Send a valid API key as a bearer token."
+                return problem(401, "request_refused", message, {"WWW-Authenticate": "Bearer"})
+            caller = f"key-{matches.index(True)}"
+        elif reason := _from_elsewhere(request):
+            return problem(403, "request_refused", reason)
+        if wait := request.app.state.limiter.wait_seconds(caller):
+            message = "Too many requests. Try again shortly."
+            return problem(429, "request_refused", message, {"Retry-After": str(int(wait) + 1)})
+
+    if "transfer-encoding" in request.headers:
+        return problem(411, "request_refused", "Send the size of the body in Content-Length.")
+    limit, message = SMALL_BODY_BYTES, "The request is too large."
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        # The form around a file takes some room too. The route checks the file's exact size.
+        limit += settings.max_upload_mb * 1024 * 1024
+        message = f"The file is larger than {settings.max_upload_mb} MB."
+    if int(request.headers.get("content-length", 0)) > limit:
+        async for _ in request.stream():
+            pass  # Browsers only show the message below if the server hears them out first.
+        return problem(413, "request_refused", message)
+    return None
+
+
+def _from_elsewhere(request: Request) -> str | None:
+    """Why not to trust a request when there are no keys to check.
+
+    Without keys, only this computer should get in. But any website open in its browser can
+    send requests here too, so check which address was asked for and which page is asking.
+    """
+    host = request.headers.get("host", "")
+    if not _is_this_computer(host):
+        return "Without RAG_API_KEYS, this server only answers requests to localhost."
+    origin = request.headers.get("origin")
+    if origin is not None and origin.partition("://")[2] != host:
+        return "This request came from another website."
+    return None
+
+
+def _is_this_computer(host: str) -> bool:
+    try:
+        name = urlsplit(f"//{host}").hostname or ""
+        return name == "localhost" or ip_address(name).is_loopback
+    except ValueError:
+        return False
 
 
 def get_service(request: Request) -> RagService:
@@ -126,7 +175,7 @@ def get_service(request: Request) -> RagService:
 
 
 Service = Annotated[RagService, Depends(get_service)]
-v1 = APIRouter(prefix="/v1", dependencies=[Depends(guard)])
+v1 = APIRouter(prefix="/v1")
 
 
 @v1.post("/ask", tags=["Questions"])
@@ -182,27 +231,30 @@ def delete_document(document_id: str, service: Service) -> None:
 async def observe(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Give each request an id, a log line, metrics and safe headers."""
+    """Let a request in or not, and give it an id, a log line, metrics and safe headers."""
     current = uuid.uuid4().hex[:12]
     request_id.set(current)
     started = time.perf_counter()
     status = 500
+    refused = None
     try:
-        response = await call_next(request)
+        refused = await refusal(request)
+        response = refused or await call_next(request)
         status = response.status_code
     except Exception:
         log.exception("unhandled error")
         response = problem(500, "internal_error", "Something went wrong on the server.")
     seconds = time.perf_counter() - started
-    # Label by route, not URL, so ids don't create endless metric series.
-    route = getattr(request.scope.get("route"), "path", "unmatched")
-    REQUESTS.labels(request.method, route, status).inc()
-    LATENCY.labels(request.method, route).observe(seconds)
+    # Every new label stays in memory, so never use one that a caller can make up.
+    route = "refused" if refused else getattr(request.scope.get("route"), "path", "unmatched")
+    method = request.method if request.method in METHODS else "other"
+    REQUESTS.labels(method, route, status).inc()
+    LATENCY.labels(method, route).observe(seconds)
     if route != "/healthz":
         log.info(
             "request",
             extra={
-                "method": request.method,
+                "method": method,
                 "route": route,
                 "status": status,
                 "ms": round(seconds * 1000),
@@ -227,6 +279,11 @@ def create_app(settings: Settings | None = None, service: RagService | None = No
     settings = settings or Settings()
     if settings.environment == "production" and not settings.keys:
         raise RagError("Set RAG_API_KEYS, or RAG_ENVIRONMENT=development to run without keys.")
+    if settings.environment == "production" and min(map(len, settings.keys)) < MIN_KEY_CHARS:
+        raise RagError(
+            f"Every key in RAG_API_KEYS needs at least {MIN_KEY_CHARS} characters, so it can't be "
+            "guessed. Make one with: openssl rand -hex 32"
+        )
 
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
@@ -241,9 +298,20 @@ def create_app(settings: Settings | None = None, service: RagService | None = No
         ready: RagService = app.state.service
         embedder = ready.embedder.id if ready.embedder else "none"
         log.info("ready", extra={"models": list(ready.models), "embedding_model": embedder})
+        if not settings.keys:
+            log.warning("no RAG_API_KEYS: anyone who can reach this port can use the server")
         yield
 
-    app = FastAPI(title="rag_system", version=__version__, lifespan=lifespan)
+    # The docs page runs scripts from another site, so production doesn't serve it.
+    docs = settings.environment == "development"
+    app = FastAPI(
+        title="rag_system",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     app.state.settings = settings
     app.state.limiter = RateLimiter(settings.requests_per_minute)
     app.middleware("http")(observe)
@@ -259,7 +327,7 @@ def create_app(settings: Settings | None = None, service: RagService | None = No
         """Reads the database, so it fails if the service can't."""
         return {"status": "ok", "revision": service.store.revision()}
 
-    @app.get("/metrics", tags=["Operations"], dependencies=[Depends(guard)])
+    @app.get("/metrics", tags=["Operations"])
     def metrics() -> Response:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 

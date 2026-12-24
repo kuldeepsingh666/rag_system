@@ -84,7 +84,7 @@ The demo differs from the server in two ways, because FAISS and LangGraph can't 
 
 ## API
 
-Interactive docs are at `/docs`.
+In development, interactive docs are at `/docs`.
 
 ```bash
 curl localhost:8000/v1/ask \
@@ -131,11 +131,19 @@ Set these as environment variables or in `.env`. The full list is in [`settings.
 | `RAG_CHAT_MODELS` | every model with a key | Comma-separated ids. The first is the default |
 | `RAG_EMBEDDING_MODEL` | OpenAI's or Google's, if there is a key | An id, or `none`. After changing it, run `rag reindex` |
 | `RAG_REASONING_EFFORT` | `low` | `low`, `medium` or `high`. Leave it empty for each model's own default |
-| `RAG_ENVIRONMENT` | `production` | `production` won't start without `RAG_API_KEYS` and a model |
-| `RAG_API_KEYS` | | Comma-separated keys for callers of this app |
+| `RAG_ENVIRONMENT` | `production` | `production` won't start without `RAG_API_KEYS` and a model. `development` needs neither |
+| `RAG_API_KEYS` | | Comma-separated keys for callers of this app, each at least 20 characters. Make one with `openssl rand -hex 32` |
 | `RAG_DATABASE` | `data/rag.db` | The only file to back up |
 | `RAG_REQUESTS_PER_MINUTE` | `60` | Per key, or per address without keys |
 | `RAG_MAX_UPLOAD_MB` | `10` | |
+
+## Security
+
+- The server checks the key and the size of a request before it reads any of it.
+- Without keys, it only answers requests to `localhost`, and refuses ones that another website sends.
+- PDFs are read in a separate process that can't see your API keys, and is stopped after 60 seconds or 1 GB of memory.
+- Everyone with a key can read, add and delete every document, and spend your model credit.
+- The server only speaks HTTP. On the internet, put it behind a proxy that adds HTTPS.
 
 ## Design choices
 
@@ -149,14 +157,13 @@ Set these as environment variables or in `.env`. The full list is in [`settings.
 - It suits one server and thousands of documents, not millions. Every search index lives in memory.
 - The rate limit is counted per process. Behind a proxy without API keys, all callers share one address.
 - Scanned PDFs need OCR first.
-- All API keys have the same access, and all documents are visible to every caller.
 
 ## Development
 
 ```bash
 uv run pytest
 uv run ruff check . && uv run ruff format --check . && uv run mypy
-python3 scripts/build_demo.py && uv run --with playwright python demo/check.py
+python3 scripts/build_demo.py && uv run --group browser python demo/check.py
 ```
 
 Tests run without a network. They check the messages sent to each provider against its documentation, but no test calls a real provider.

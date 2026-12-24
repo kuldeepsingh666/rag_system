@@ -1,8 +1,11 @@
+import asyncio
 import json
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, MutableMapping
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from rag_system.api import RateLimiter, create_app
@@ -11,11 +14,26 @@ from rag_system.settings import Settings
 
 Make = Callable[..., Settings]
 REPORT = {"file": ("report.txt", b"Annual report\n\nRevenue was $45M in 2022.")}
+KEY = "first-key-long-enough"
+OTHER_KEY = "second-key-long-enough"
+
+
+def connect(app: FastAPI) -> TestClient:
+    return TestClient(app, base_url="http://localhost:8000")
+
+
+@pytest.fixture
+def locked(make_settings: Make) -> FastAPI:
+    """The app as it runs in production, where every caller needs a key."""
+    keys = f"{KEY}, {OTHER_KEY}"
+    return create_app(
+        make_settings(environment="production", api_keys=keys, chat_models="offline/quoting")
+    )
 
 
 @pytest.fixture
 def client(make_settings: Make) -> Iterator[TestClient]:
-    with TestClient(create_app(make_settings(max_upload_mb=1))) as client:
+    with connect(create_app(make_settings(max_upload_mb=1))) as client:
         yield client
 
 
@@ -65,7 +83,7 @@ def test_bad_questions_are_refused(client: TestClient, question: str) -> None:
 
 
 def test_models_can_be_listed_and_chosen(make_settings: Make) -> None:
-    with TestClient(create_app(make_settings(chat_models="offline/quoting"))) as client:
+    with connect(create_app(make_settings(chat_models="offline/quoting"))) as client:
         models = client.get("/v1/models").json()
         assert [model["id"] for model in models] == ["offline/quoting"]
         client.post("/v1/documents", files=REPORT)
@@ -81,20 +99,98 @@ def test_unknown_document_is_404(client: TestClient) -> None:
     assert client.delete("/v1/documents/none").status_code == 404
 
 
-def test_key_is_required_everywhere_but_health_and_the_page(make_settings: Make) -> None:
-    app = create_app(
-        make_settings(
-            environment="production", api_keys="first, second", chat_models="offline/quoting"
-        )
-    )
-    with TestClient(app) as client:
+def test_key_is_required_everywhere_but_health_and_the_page(locked: FastAPI) -> None:
+    with connect(locked) as client:
         assert client.get("/healthz").status_code == 200
         assert client.get("/").status_code == 200
+        assert client.get("/static/app.js").status_code == 200
         for path in ("/v1/documents", "/metrics"):
             assert client.get(path).status_code == 401
             assert client.get(path, headers={"Authorization": "Bearer no"}).status_code == 401
-            assert client.get(path, headers={"Authorization": "second"}).status_code == 401
-            assert client.get(path, headers={"Authorization": "Bearer second"}).status_code == 200
+            assert client.get(path, headers={"Authorization": OTHER_KEY}).status_code == 401
+            headers = {"Authorization": f"Bearer {OTHER_KEY}"}
+            assert client.get(path, headers=headers).status_code == 200
+
+
+def test_every_route_is_locked_unless_listed_as_open(locked: FastAPI) -> None:
+    with connect(locked) as client:
+        for path in ("/v1/models", "/v1/anything", "/v1//documents", "/docs", "/other"):
+            assert client.get(path).status_code in (401, 404)
+        assert client.post("/v1/documents", files=REPORT).status_code == 401
+        assert client.post("/v1/ask", json={"question": "What was revenue?"}).status_code == 401
+
+
+def test_nothing_is_read_from_someone_without_a_key(locked: FastAPI) -> None:
+    status = []
+
+    async def receive() -> MutableMapping[str, Any]:
+        raise AssertionError("the body was read")
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        status.append(message.get("status"))
+
+    for path in ("/v1/documents", "/v1/ask"):
+        headers = [(b"host", b"localhost"), (b"content-length", b"1000000000")]
+        scope = {"type": "http", "method": "POST", "path": path, "headers": headers}
+        scope |= {"query_string": b"", "client": ("192.0.2.1", 1), "http_version": "1.1"}
+        asyncio.run(locked(scope, receive, send))
+    assert [code for code in status if code] == [401, 401]
+
+
+def test_oversized_bodies_are_refused(client: TestClient) -> None:
+    question = {"question": "x" * 100_000}
+    assert client.post("/v1/ask", json=question).status_code == 413
+    huge = client.post("/v1/documents", files={"file": ("a.txt", b"x" * 3 * 1024 * 1024)})
+    assert huge.status_code == 413
+    assert huge.json()["error"]["message"] == "The file is larger than 1 MB."
+    without_size = client.post("/v1/ask", content=iter([b"{}"]))
+    assert without_size.status_code == 411
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, 200),
+        ({"Origin": "http://localhost:8000"}, 200),
+        ({"Host": "127.0.0.1:8000"}, 200),
+        ({"Host": "[::1]:8000"}, 200),
+        ({"Origin": "https://evil.example"}, 403),
+        ({"Origin": "http://localhost:3000"}, 403),
+        ({"Origin": "null"}, 403),
+        ({"Host": "evil.example:8000"}, 403),
+        ({"Host": "localhost.evil.example"}, 403),
+        ({"Host": "192.0.2.1:8000"}, 403),
+        ({"Host": "[nonsense"}, 403),
+    ],
+)
+def test_without_keys_only_this_computer_gets_in(
+    client: TestClient, headers: dict[str, str], status: int
+) -> None:
+    assert client.get("/v1/documents", headers=headers).status_code == status
+    added = client.post("/v1/documents", files=REPORT, headers=headers)
+    assert added.status_code == (201 if status == 200 else 403)
+
+
+def test_a_key_works_from_anywhere(locked: FastAPI) -> None:
+    with connect(locked) as client:
+        headers = {"Authorization": f"Bearer {KEY}", "Host": "docs.example.com"}
+        assert client.get("/v1/documents", headers=headers).status_code == 200
+
+
+def test_made_up_methods_do_not_add_metrics(client: TestClient) -> None:
+    for number in range(20):
+        client.request(f"MADEUP{number}", "/")
+    metrics = client.get("/metrics").text
+    assert "MADEUP" not in metrics
+    assert 'method="other"' in metrics
+
+
+def test_only_development_serves_the_docs_page(client: TestClient, locked: FastAPI) -> None:
+    assert client.get("/docs").status_code == 200
+    with connect(locked) as production:
+        headers = {"Authorization": f"Bearer {KEY}"}
+        assert production.get("/docs", headers=headers).status_code == 404
+        assert production.get("/openapi.json", headers=headers).status_code == 404
 
 
 def test_production_refuses_to_start_without_keys(make_settings: Make) -> None:
@@ -102,14 +198,19 @@ def test_production_refuses_to_start_without_keys(make_settings: Make) -> None:
         create_app(make_settings(environment="production"))
 
 
+def test_production_refuses_keys_that_can_be_guessed(make_settings: Make) -> None:
+    with pytest.raises(RagError, match="at least 20 characters"):
+        create_app(make_settings(environment="production", api_keys=f"{KEY},letmein"))
+
+
 def test_production_refuses_to_start_without_a_model(make_settings: Make) -> None:
-    app = create_app(make_settings(environment="production", api_keys="k"))
-    with pytest.raises(RagError, match="No model is set up"), TestClient(app):
+    app = create_app(make_settings(environment="production", api_keys=KEY))
+    with pytest.raises(RagError, match="No model is set up"), connect(app):
         pass
 
 
 def test_rate_limit(make_settings: Make) -> None:
-    with TestClient(create_app(make_settings(requests_per_minute=2))) as client:
+    with connect(create_app(make_settings(requests_per_minute=2))) as client:
         codes = [client.get("/v1/documents").status_code for _ in range(3)]
         assert codes == [200, 200, 429]
         assert int(client.get("/v1/documents").headers["retry-after"]) >= 1
