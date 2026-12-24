@@ -2,15 +2,17 @@
 
 [![CI](https://github.com/kuldeepsingh666/rag_system/actions/workflows/ci.yml/badge.svg)](https://github.com/kuldeepsingh666/rag_system/actions/workflows/ci.yml)
 
-Ask questions about your documents and get answers you can check. Every quote is matched word for word against its source before you see it. If the documents don't have the answer, it says so.
+Ask questions about your documents and get answers you can check. Every quote is matched word for word against its source before you see it. When the documents don't have the answer, it's built to say so.
+
+**[Try the live demo](https://kuldeepsingh666.github.io/rag_system/)** in your browser, with no sign-up or API key.
 
 Choose from OpenAI, Claude and Gemini models, or your own server. It also runs without any AI model, and even without a server, in a web page.
 
-![A question, the quotes that answer it, and the source document with the quote highlighted](docs/screenshot.png)
+[![A question, the quotes that answer it, and the source document with the quote highlighted](docs/screenshot.png)](https://kuldeepsingh666.github.io/rag_system/)
 
-## Try it without an API key
+## Run it on your computer
 
-You need [uv](https://docs.astral.sh/uv/).
+You need [uv](https://docs.astral.sh/uv/). You don't need an API key to start.
 
 ```bash
 git clone https://github.com/kuldeepsingh666/rag_system
@@ -66,7 +68,7 @@ The steps are a LangGraph graph in [`service.py`](src/rag_system/service.py). Th
 
 ## Browser demo
 
-The same Python code also runs inside a web page, so the demo needs no server and any static host will do.
+The same Python code also runs inside a web page, so [the live demo](https://kuldeepsingh666.github.io/rag_system/) needs no server and any static host will do. To build it yourself:
 
 ```bash
 python3 scripts/build_demo.py
