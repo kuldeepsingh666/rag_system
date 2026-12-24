@@ -98,14 +98,17 @@ def check_visit(browser: Browser, address: str, phone: bool) -> None:
     page.click("#examples button >> nth=0")
     page.wait_for_selector("#statements li")
     assert "Summit Partners" in page.inner_text("#statements")
+    assert "may not answer it" in page.inner_text("#status")
     page.click(".quote >> nth=0")
     page.wait_for_selector("#source-text mark")
     assert page.inner_text("#source-text mark") == page.inner_text(".quote mark >> nth=0")
     if len(sys.argv) > 1:
         page.evaluate("scrollTo(0, 0)")
         page.screenshot(path=str(Path(sys.argv[1]) / f"{'phone' if phone else 'desktop'}.png"))
-    ask(page, "What was TechVenture's Q4 2025 revenue?")
-    page.wait_for_selector("#status:has-text('enough information')")
+    for question in ("What was TechVenture's Q4 2025 revenue?", "What is the capital of France?"):
+        ask(page, question)
+        page.wait_for_selector("#status:has-text('closely enough')")
+        assert page.locator("#statements li").count() == 0
 
     # Documents: text, PDF, and a file that can't be read.
     for name, data in {

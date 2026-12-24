@@ -3,7 +3,7 @@
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING
 
@@ -74,12 +74,19 @@ def tokenize(text: str) -> list[str]:
 class KeywordIndex:
     """BM25 over an inverted index."""
 
-    def __init__(self, texts: Sequence[str], k1: float = 1.2, b: float = 0.75) -> None:
+    def __init__(
+        self,
+        texts: Sequence[str],
+        k1: float = 1.2,
+        b: float = 0.75,
+        words: Callable[[str], list[str]] = tokenize,
+    ) -> None:
         self.size = len(texts)
+        self._words = words
         lengths = []
         self._postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
         for position, text in enumerate(texts):
-            counts = Counter(tokenize(text))
+            counts = Counter(words(text))
             lengths.append(sum(counts.values()))
             for word, count in counts.items():
                 self._postings[word].append((position, count))
@@ -97,7 +104,7 @@ class KeywordIndex:
 
     def search(self, query: str, k: int) -> list[int]:
         scores: dict[int, float] = defaultdict(float)
-        for word in set(tokenize(query)):
+        for word in set(self._words(query)):
             rarity = self.rarity(word)
             for position, count in self._postings.get(word, ()):
                 scores[position] += (

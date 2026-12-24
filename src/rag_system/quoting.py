@@ -9,9 +9,10 @@ from rag_system.search import KeywordIndex, tokenize
 class QuotingModel:
     """Quotes the lines that share the most rare words with the question.
 
-    It declines when a name or number in the question isn't in the passages. It can't
-    rephrase, combine or reason. It exists so the app, the tests, the search evaluation and
-    the browser demo run without a key.
+    It declines unless a passage has every name and number in the question, and more than
+    half of its words. It can't rephrase, combine or reason, so its quotes can still miss the
+    point. It exists so the app, the tests, the search evaluation and the browser demo run
+    without a key.
     """
 
     id = "offline/quoting"
@@ -27,22 +28,24 @@ class QuotingModel:
     def draft(
         self, question: str, passages: list[Passage], feedback: str = ""
     ) -> tuple[Draft, Usage]:
-        texts = [f"{passage.document}\n{passage.text}" for passage in passages]
-        index = KeywordIndex(texts)
-        wanted = {word for word in tokenize(question) if index.contains(word)}
+        # A file name can say what the text doesn't, as in doc_05_sarah_chen_bio.txt.
+        texts = [f"{passage.document.replace('_', ' ')}\n{passage.text}" for passage in passages]
+        index = KeywordIndex(texts, words=_stems)
+        wanted = set(_stems(question))
         names = _names(question)
-        total = sum(index.rarity(word) for word in wanted)
+        total = sum(index.rarity(word) for word in wanted if index.contains(word))
         scored: list[tuple[float, int, str]] = []
         for passage, text in zip(passages, texts, strict=True):
-            around = set(tokenize(text))
+            around = set(_stems(text))
+            found = wanted & around
+            if not names <= around or len(found) * 2 <= len(wanted):
+                continue
             for line in dict.fromkeys(passage.text.splitlines()):
-                here = set(tokenize(line))
-                if not wanted & here or not names <= around or len(here) < 2:
+                here = set(_stems(line))
+                if not found & here or len(here) < 2:
                     continue
                 # Words on the line count in full, words elsewhere in the passage count half.
-                score = sum(
-                    index.rarity(word) * (1.0 if word in here else 0.5) for word in wanted & around
-                )
+                score = sum(index.rarity(word) * (1.0 if word in here else 0.5) for word in found)
                 scored.append((score / total, passage.number, line.strip()))
         best = [item for item in sorted(scored, key=lambda s: -s[0]) if item[0] >= self.threshold]
         statements = [
@@ -56,4 +59,9 @@ def _names(question: str) -> set[str]:
     """Words with a capital or a digit, leaving out the one that starts the question."""
     words = question.split()[1:]
     marked = [word for word in words if any(c.isupper() or c.isdigit() for c in word)]
-    return set(tokenize(" ".join(marked)))
+    return set(_stems(" ".join(marked)))
+
+
+def _stems(text: str) -> list[str]:
+    """Words cut to five letters, so that "founded" also finds "founder"."""
+    return [word[:5] if word.isalpha() else word for word in tokenize(text)]

@@ -35,6 +35,12 @@ async function showSource(citation) {
   mark.scrollIntoView({ block: 'center' });
 }
 
+// Without an AI model, nothing has judged whether the quotes answer the question.
+const QUOTES_ONLY = {
+  answered: 'These lines match your question most closely, but may not answer it. Use an AI model to get a written answer.',
+  insufficient_evidence: 'Nothing in the documents matches this closely enough. Try other words, or use an AI model.',
+};
+
 function showAnswer(answer) {
   $('statements').replaceChildren(...answer.statements.map((statement) => {
     // Without a language model the statement is the quote, so show it once.
@@ -60,6 +66,7 @@ function showAnswer(answer) {
   const removed = answer.removed_statements;
   if (removed) facts.push(`${removed} ${removed === 1 ? 'statement was' : 'statements were'} left out because the quote or numbers didn't match.`);
   $('about').textContent = facts.join(' ');
+  if (answer.model === 'offline/quoting') return QUOTES_ONLY[answer.status];
   return answer.status === 'answered' ? '' : answer.answer;
 }
 

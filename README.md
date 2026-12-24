@@ -114,11 +114,11 @@ Results so far are without any AI model, using the top 6 passages:
 | --- | --- |
 | Evidence found by keyword search | 87.5% |
 | First useful result (MRR) | 0.81 |
-| Quotes-only answers with every expected fact | 37.5% |
-| Unanswerable questions declined | 87.5% |
+| Quotes-only answers with every expected fact | 40.6% |
+| Unanswerable questions declined | 100% |
 
 - **Reworded questions are the weak spot.** Keyword search finds only half of their evidence, against all of it for the other kinds. "How many days of holiday do staff get?" shares almost no words with "Paid Time Off: 20 days per year". Embeddings should help most here, but I haven't measured that yet.
-- **Quotes-only answers are a stand-in.** They can't combine facts or rephrase. Use them to try the app, not to judge it.
+- **Quotes-only answers are a stand-in.** They can't combine facts or rephrase, or tell whether a quote answers the question. Of 25 unrelated questions, such as "Who painted the Mona Lisa?", 20 were turned down and 5 still got quotes. Use this mode to try the app, not to judge it.
 
 CI fails if keyword search finds less than 85% of the evidence.
 
