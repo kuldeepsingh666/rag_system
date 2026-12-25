@@ -44,6 +44,33 @@ To choose between models, score them on the same questions. This prints how ofte
 uv run rag eval --model openai/gpt-6-luna --model anthropic/claude-haiku-5-5
 ```
 
+## Scanned PDFs
+
+[pypdf](https://github.com/py-pdf/pypdf) reads the text in a PDF. It can't read pages that are pictures, such as scans. It also gets nonsense from pages whose fonts don't say which letter is which, where "Press" comes out as "3UHVV". The app notices both, and has a second reader look at just those pages.
+
+| | Server | Browser demo |
+| --- | --- | --- |
+| Second reader | [Docling](https://github.com/docling-project/docling.rs) | [Tesseract](https://github.com/naptha/tesseract.js) |
+| Extra size | 300 MB installed | 5 MB to download |
+| Words read correctly | 99% | 99% |
+| Table rows kept whole, with the right amounts | 92% | 98% |
+| Time for a page, on two processor cores | 5 seconds | 2 seconds |
+
+The scores are from 22 test scans, made from known English text with added tilt, shadows and noise. Sixteen of them are invoices with random amounts, where Docling's mistakes are mostly a comma read as a period in small print. Docling has a browser version too, but it's a 120 MB download and needs about 1 GB of memory, which is too much for a phone.
+
+The Docker image includes Docling. Without Docker, set it up once, and try it on the sample:
+
+```bash
+uv sync --extra scans
+uv run rag setup-scans
+uv run rag ingest demo/scanned_invoice.pdf
+uv run rag ask "How long is the warranty on the desks?"
+```
+
+- **Pages are straightened first.** On the tilted invoices, Docling put some amounts on the wrong row. Straightening took it from 64% of rows right to 92%.
+- **Unclear pages are left out.** The page and the API say which ones, instead of filling the search with wrong words.
+- **Text from a scan is marked as such,** because a letter or an amount can still be wrong.
+
 ## How it works
 
 ```mermaid
@@ -98,7 +125,7 @@ curl localhost:8000/v1/ask \
 | `POST /v1/search` | Finds passages without writing an answer |
 | `GET /v1/models` | Lists the models a question can choose |
 | `GET /v1/documents` | Lists documents |
-| `POST /v1/documents` | Adds a `.txt`, `.md` or `.pdf` file, or replaces one with the same name |
+| `POST /v1/documents` | Adds a `.txt`, `.md` or `.pdf` file, or replaces one with the same name. Says which pages were scans, and which couldn't be read |
 | `GET /v1/documents/{id}/text` | Returns the full text that quote positions refer to |
 | `DELETE /v1/documents/{id}` | Deletes a document |
 | `GET /healthz` | Health check, no key needed |
@@ -134,6 +161,7 @@ Set these as environment variables or in `.env`. The full list is in [`settings.
 | `RAG_ENVIRONMENT` | `production` | `production` won't start without `RAG_API_KEYS` and a model. `development` needs neither |
 | `RAG_API_KEYS` | | Comma-separated keys for callers of this app, each at least 20 characters. Make one with `openssl rand -hex 32` |
 | `RAG_DATABASE` | `data/rag.db` | The only file to back up |
+| `RAG_DOCLING_MODELS` | `data/docling` | Where `rag setup-scans` puts the models that read scans |
 | `RAG_REQUESTS_PER_MINUTE` | `60` | Per key, or per address without keys |
 | `RAG_MAX_UPLOAD_MB` | `10` | |
 
@@ -141,7 +169,8 @@ Set these as environment variables or in `.env`. The full list is in [`settings.
 
 - The server checks the key and the size of a request before it reads any of it.
 - Without keys, it only answers requests to `localhost`, and refuses ones that another website sends.
-- PDFs are read in a separate process that can't see your API keys, and is stopped after 60 seconds or 1 GB of memory.
+- PDFs are read in a separate process that isn't given your API keys, and is stopped after 60 seconds or 1 GB of memory. Scans get 5 minutes and 6 GB, one file at a time.
+- Docling's models come from one fixed release, and each file is checked against its SHA-256. Nothing is downloaded while the app runs.
 - Everyone with a key can read, add and delete every document, and spend your model credit.
 - The server only speaks HTTP. On the internet, put it behind a proxy that adds HTTPS.
 
@@ -156,7 +185,7 @@ Set these as environment variables or in `.env`. The full list is in [`settings.
 
 - It suits one server and thousands of documents, not millions. Every search index lives in memory.
 - The rate limit is counted per process. Behind a proxy without API keys, all callers share one address.
-- Scanned PDFs need OCR first.
+- Handwriting can't be read. The demo's reader only knows English, and Docling's hasn't been tested on other languages.
 
 ## Development
 
@@ -166,7 +195,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 python3 scripts/build_demo.py && uv run --group browser python demo/check.py
 ```
 
-Tests run without a network. They check the messages sent to each provider against its documentation, but no test calls a real provider.
+Tests run without a network, and the ones that need Docling are skipped until it's set up. They check the messages sent to each provider against its documentation, but no test calls a real provider.
 
 This project started as a notebook, kept in [`notebooks/original_prototype.ipynb`](notebooks/original_prototype.ipynb) with its results. The code it used is in [the first commit](https://github.com/kuldeepsingh666/rag_system/tree/9ed47c77faf76a686a21f3ca20af7ed1efcbfea9957ebd732e22022459cc2ee2).
 

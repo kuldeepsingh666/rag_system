@@ -39,6 +39,7 @@ class Settings(Tuning, BaseSettings):
     request_timeout_seconds: float = Field(default=60, gt=0)
     max_retries: int = Field(default=2, ge=0, le=10)
 
+    docling_models: Path = Path("data/docling")  # where `rag setup-scans` puts them
     max_upload_mb: int = Field(default=10, ge=1, le=200)
     requests_per_minute: int = Field(default=60, ge=1)
 

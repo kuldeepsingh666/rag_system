@@ -14,7 +14,7 @@ from rag_system.embeddings import Embedder
 from rag_system.errors import EmbeddingMismatch, NotConfigured, UnknownModel, UnreadableDocument
 from rag_system.graph import END, START, StateGraph
 from rag_system.llm import LanguageModel
-from rag_system.loading import clean_name, read_text, title_of
+from rag_system.loading import ReadScans, clean_name, read_file, title_of
 from rag_system.models import Answer, Document, Draft, Passage, Statement, Tuning, Usage
 from rag_system.quoting import QuotingModel
 from rag_system.search import SearchIndex, fuse
@@ -76,10 +76,12 @@ class RagService:
         models: Sequence[LanguageModel],
         embedder: Embedder | None = None,
         tuning: Tuning | None = None,
+        read_scans: ReadScans | None = None,
     ) -> None:
         self.models = {model.id: model for model in models}
         self.embedder = embedder
         self.tuning = tuning or Tuning()
+        self.read_scans = read_scans
         self.store = Store(database)
         match_vectors(self.store, embedder)
         self._loading = threading.Lock()
@@ -89,6 +91,8 @@ class RagService:
     @classmethod
     def from_settings(cls, settings: "Settings") -> "RagService":
         """Build the service with every model the settings allow."""
+        from rag_system.scans import scan_reader  # It can't be imported in the browser demo.
+
         access = settings.access()
         models = choose_models(settings.chat_models, access)
         if not models:
@@ -98,7 +102,8 @@ class RagService:
                 raise NotConfigured(NO_MODEL)
             models = [QuotingModel()]
         embedder = choose_embedder(settings.embedding_model, access)
-        return cls(settings.database, models, embedder, settings)
+        read_scans = scan_reader(settings.docling_models)
+        return cls(settings.database, models, embedder, settings, read_scans)
 
     # Models
 
@@ -122,15 +127,20 @@ class RagService:
             raise UnreadableDocument("The file needs a name.")
         document_id = hashlib.sha256(name.encode() + b"\0" + data).hexdigest()[:16]
         if self.store.has(document_id, name):
-            return self.store.document(document_id), False
-        text = read_text(name, data)
+            document = self.store.document(document_id)
+            # A file with unread pages is worth another try, in case scans can be read now.
+            if not (document.unread_pages and self.read_scans):
+                return document, False
+        contents = read_file(name, data, self.read_scans)
+        text = contents.text
         title = title_of(text)
         spans = split_text(text, self.tuning.chunk_chars, self.tuning.chunk_overlap_chars)
         chunks = [
             StoredChunk(document_id, name, title, text[s.start : s.end], s.start, s.end)
             for s in spans
         ]
-        self.store.save(document_id, name, title, text, spans, embed_chunks(self.embedder, chunks))
+        vectors = embed_chunks(self.embedder, chunks)
+        self.store.save(document_id, name, title, contents, spans, vectors)
         log.info("document saved", extra={"document": name, "chunks": len(spans)})
         return self.store.document(document_id), True
 

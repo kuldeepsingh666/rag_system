@@ -16,6 +16,11 @@ class UnsupportedFileType(RagError):
     code = "unsupported_file_type"
 
 
+class Busy(RagError):
+    status = 503
+    code = "busy"
+
+
 class DocumentNotFound(RagError):
     status = 404
     code = "document_not_found"

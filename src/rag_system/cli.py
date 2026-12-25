@@ -1,4 +1,4 @@
-"""Command line: rag ingest, ask, models, eval, reindex, serve."""
+"""Command line: rag ingest, ask, models, eval, reindex, setup-scans, serve."""
 
 import argparse
 import sys
@@ -11,6 +11,7 @@ from rag_system.catalog import choose_embedder, describe
 from rag_system.errors import RagError
 from rag_system.evaluate import compare_search, load_questions, score_answers, search_by_kind
 from rag_system.loading import SUPPORTED_TYPES
+from rag_system.scans import set_up
 from rag_system.service import RagService, match_vectors
 from rag_system.settings import Settings
 from rag_system.store import Store
@@ -24,6 +25,9 @@ def ingest(service: RagService, folder: Path) -> int:
         try:
             document, added = service.add_document(file.name, file.read_bytes())
             print(f"{'added' if added else 'unchanged':10} {document.name} ({document.chunks})")
+            if document.unread_pages:
+                pages = ", ".join(map(str, document.unread_pages))
+                print(f"{'':10} no text could be read on page {pages}")
         except RagError as error:
             failed += 1
             print(f"{'skipped':10} {file.name}: {error}", file=sys.stderr)
@@ -122,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser("reindex", help="index again after changing the embedding model")
 
+    commands.add_parser("setup-scans", help="download what it takes to read scanned PDFs")
+
     command = commands.add_parser("serve", help="run the API and web page")
     command.add_argument("--host", default="127.0.0.1")
     command.add_argument("--port", type=int, default=8000)
@@ -133,6 +139,10 @@ def main(argv: list[str] | None = None) -> int:
             return serve(settings, args.host, args.port)
         if args.command == "eval":
             return evaluate(settings, args)
+        if args.command == "setup-scans":
+            set_up(settings.docling_models)
+            print("Scanned PDFs can be read now.")
+            return 0
         if args.command == "reindex":
             embedder = choose_embedder(settings.embedding_model, settings.access())
             count = match_vectors(Store(settings.database), embedder, rebuild=True)

@@ -22,9 +22,14 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest --cov=rag_system --cov-fail-under=90
+      - run: uv run pytest
       - name: Search quality must not drop
         run: uv run rag eval --answers --min-recall 0.85
+      - name: Test again with Docling, on a real scan
+        run: |
+          uv sync --locked --extra scans
+          uv run rag setup-scans
+          uv run pytest --cov=rag_system --cov-fail-under=90
 
   image:
     runs-on: ubuntu-latest
@@ -37,10 +42,17 @@ jobs:
         env:
           KEY: only-used-inside-this-test
         run: |
-          docker run -d --name rag -p 8000:8000 -e RAG_CHAT_MODELS=offline/quoting -e RAG_API_KEYS="$KEY" rag-system
+          docker run -d --name rag -p 8000:8000 --read-only --tmpfs /tmp --cap-drop ALL \
+            -e RAG_CHAT_MODELS=offline/quoting -e RAG_API_KEYS="$KEY" rag-system
           for i in $(seq 20); do curl -fs localhost:8000/healthz && break; sleep 1; done
-          curl -fsS -H "Authorization: Bearer $KEY" -F "file=@documents/doc_15_series_b_announcement.txt" localhost:8000/v1/documents
-          curl -fsS -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-            -d '{"question": "Which firm led the Series B round?"}' localhost:8000/v1/ask | grep "Summit Partners"
+          for file in documents/doc_15_series_b_announcement.txt demo/scanned_invoice.pdf; do
+            curl -fsS -H "Authorization: Bearer $KEY" -F "file=@$file" localhost:8000/v1/documents
+          done
+          ask() {
+            curl -fsS -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+              -d "{\"question\": \"$1\"}" localhost:8000/v1/ask
+          }
+          ask "Which firm led the Series B round?" | grep "Summit Partners"
+          ask "What is the total due on invoice INV-20877?" | grep "46,166.75"
       - if: failure()
         run: docker logs rag

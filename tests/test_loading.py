@@ -1,4 +1,5 @@
 import io
+import json
 import sys
 import time
 import zlib
@@ -6,9 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from rag_system import pdf
+from conftest import ROOT
 from rag_system.errors import UnreadableDocument, UnsupportedFileType
-from rag_system.loading import clean_name, read_text, title_of
+from rag_system.isolated import answer
+from rag_system.loading import clean_name, read_file, title_of
+from rag_system.pdf import extract, is_garbled
+
+SCAN = (ROOT / "demo" / "scanned_invoice.pdf").read_bytes()
 
 
 def make_pdf(text: str, repeat: int = 1, pages: int = 1) -> bytes:
@@ -42,8 +47,8 @@ def make_pdf(text: str, repeat: int = 1, pages: int = 1) -> bytes:
 
 
 def test_reads_text_and_pdf() -> None:
-    assert read_text("a.TXT", b"\xef\xbb\xbfone\r\ntwo") == "one\ntwo"
-    assert read_text("a.pdf", make_pdf("Hello PDF")).strip() == "Hello PDF"
+    assert read_file("a.TXT", b"\xef\xbb\xbfone\r\ntwo") == ("one\ntwo", (), ())
+    assert read_file("a.pdf", make_pdf("Hello PDF")) == ("Hello PDF", [], [])
 
 
 @pytest.mark.parametrize(
@@ -59,7 +64,7 @@ def test_reads_text_and_pdf() -> None:
 )
 def test_bad_files_are_refused(name: str, data: bytes, error: type[Exception]) -> None:
     with pytest.raises(error):
-        read_text(name, data)
+        read_file(name, data)
 
 
 def test_names_lose_folders_and_control_characters() -> None:
@@ -77,31 +82,113 @@ def test_a_pdf_made_to_take_hours_is_given_up_on(monkeypatch: pytest.MonkeyPatch
     assert len(hostile) < 1024 * 1024
     started = time.monotonic()
     with pytest.raises(UnreadableDocument, match="too long"):
-        read_text("a.pdf", hostile)
+        read_file("a.pdf", hostile)
     assert time.monotonic() - started < 10
 
 
 def test_reading_a_pdf_cannot_see_api_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen = tmp_path / "environment"
     fake = tmp_path / "python"
-    fake.write_text(f"#!/bin/sh\n/usr/bin/env > {seen}\necho text\n")
+    fake.write_text(f"""#!/bin/sh\n/usr/bin/env > {seen}\necho '{{"result": [["text"], []]}}'\n""")
     fake.chmod(0o755)
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
-    monkeypatch.setattr("rag_system.loading.sys.executable", str(fake))
-    assert read_text("a.pdf", b"") == "text\n"
+    monkeypatch.setattr("rag_system.isolated.sys.executable", str(fake))
+    assert read_file("a.pdf", b"").text == "text"
     assert "secret" not in seen.read_text()
 
 
+def test_a_reader_that_crashes_is_a_clear_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = tmp_path / "python"
+    fake.write_text("#!/bin/sh\nkill -9 $$\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr("rag_system.isolated.sys.executable", str(fake))
+    with pytest.raises(UnreadableDocument, match="damaged"):
+        read_file("a.pdf", b"")
+    assert caplog.records[-1].status == -9
+
+
 @pytest.mark.parametrize(
-    ("data", "status", "output"),
-    [(make_pdf("Hello PDF"), 0, b"Hello PDF"), (b"no", 1, b"The PDF is damaged or can't be read.")],
+    ("data", "reply"),
+    [
+        (make_pdf("Hello PDF"), {"result": [["Hello PDF"], []]}),
+        (SCAN, {"result": [[""], [1]]}),
+        (b"no", {"error": "The PDF is damaged or can't be read."}),
+    ],
 )
 def test_the_reading_process(
-    monkeypatch: pytest.MonkeyPatch, data: bytes, status: int, output: bytes
+    monkeypatch: pytest.MonkeyPatch, data: bytes, reply: dict[str, object]
 ) -> None:
-    written = io.BytesIO()
+    written = io.StringIO()
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
-    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(written))
+    monkeypatch.setattr(sys, "stdout", written)
     monkeypatch.setattr("resource.setrlimit", lambda *_: None)
-    assert pdf.main() == status
-    assert written.getvalue().strip() == output
+    assert answer(extract, 1024) == 0
+    assert json.loads(written.getvalue()) == reply
+
+
+def with_scan(first: str, last: str) -> bytes:
+    """A PDF with a scanned page between two pages of text."""
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    for data in (make_pdf(first), SCAN, make_pdf(last)):
+        writer.append(PdfReader(io.BytesIO(data)))
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_scanned_pages_are_read_and_put_back_in_place() -> None:
+    asked = []
+
+    def read_scans(_: bytes, pages: list[int]) -> dict[int, str]:
+        asked.append(pages)
+        return {2: "Total due $46,166.75"}
+
+    contents = read_file("a.pdf", with_scan("Cover letter", "Kind regards"), read_scans)
+    assert asked == [[2]]
+    assert contents == ("Cover letter\n\nTotal due $46,166.75\n\nKind regards", [2], [])
+
+
+def test_pages_that_cannot_be_read_are_listed() -> None:
+    def fail(_: bytes, pages: list[int]) -> dict[int, str]:
+        raise UnreadableDocument("The PDF takes too long to read.")
+
+    for reader in (None, lambda _data, _pages: {}, fail):
+        contents = read_file("a.pdf", with_scan("Cover letter", "Kind regards"), reader)
+        assert contents == ("Cover letter\n\n\n\nKind regards", [], [2])
+
+
+def test_a_file_that_is_all_scans_needs_a_reader() -> None:
+    def fail(_: bytes, pages: list[int]) -> dict[int, str]:
+        raise UnreadableDocument("The PDF takes too long to read.")
+
+    with pytest.raises(UnreadableDocument, match="Docling"):
+        read_file("a.pdf", SCAN)
+    with pytest.raises(UnreadableDocument, match="blurry"):
+        read_file("a.pdf", SCAN, lambda _data, _pages: {})
+    with pytest.raises(UnreadableDocument, match="too long"):
+        read_file("a.pdf", SCAN, fail)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "3UHVV\x035HOHDVH\x03\x10\x037HFK9HQWXUH\x03$QQRXQFHV",  # Letters without a table of names.
+        "\ue001\ue002\ue003 \ue004\ue005",
+        "Pub\ufffd\ufffdca\ufffdons",
+        "GRFXPHQWV WKDW ORRN ILQH RQ VFUHHQ EXW KDYH WKH ZURQJ OHWWHUV " * 5,
+    ],
+)
+def test_garbled_text_is_noticed(text: str) -> None:
+    assert is_garbled(text)
+
+
+def test_ordinary_text_is_not_garbled() -> None:
+    for file in [*(ROOT / "documents").glob("*.txt"), *(ROOT / "src").rglob("*.py")]:
+        assert not is_garbled(file.read_text(encoding="utf-8")), file
+    assert not is_garbled("")
+    assert not is_garbled("\uf0b7 One\n\uf0b7 Two\n\uf0b7 Three")  # Bullets from Word.
+    assert not is_garbled("कंपनी की कुल आय 78 करोड़ रुपये थी।")

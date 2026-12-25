@@ -1,8 +1,10 @@
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from conftest import LetterEmbedder, ScriptedModel, draft
+from conftest import ROOT, LetterEmbedder, ScriptedModel, draft
 from rag_system.errors import (
     DocumentNotFound,
     EmbeddingMismatch,
@@ -149,3 +151,30 @@ def test_changing_the_embedding_model_needs_a_reindex(database: Path) -> None:
 
     match_vectors(Store(database), None, rebuild=True)
     assert RagService(database, [QuotingModel()]).search(["revenue"])
+
+
+def test_a_scan_is_read_again_once_that_is_possible(service: RagService) -> None:
+    from test_loading import with_scan
+
+    data = with_scan("Cover letter", "Kind regards")
+    before, _ = service.add_document("letter.pdf", data)
+    assert (before.scanned_pages, before.unread_pages) == ([], [2])
+    assert service.add_document("letter.pdf", data) == (before, False)
+
+    service.read_scans = lambda _data, _pages: {2: "The total due is $46,166.75"}
+    after, added = service.add_document("letter.pdf", data)
+    assert added
+    assert (after.scanned_pages, after.unread_pages) == ([2], [])
+    assert service.search(["total due"])[0].document == "letter.pdf"
+    assert service.add_document("letter.pdf", data) == (after, False)
+
+
+def test_a_database_from_an_earlier_version_still_opens(database: Path) -> None:
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript((ROOT / "tests" / "version_1_2.sql").read_text())
+    service = RagService(database, [QuotingModel()])
+    old = service.store.documents()[0]
+    assert (old.name, old.scanned_pages, old.unread_pages) == ("report.txt", [], [])
+    assert service.search(["revenue"])
+    service.add_document("notes.txt", b"Notes\n\nRevenue is up.")
+    assert len(service.store.documents()) == 2

@@ -1,6 +1,6 @@
 [project]
 name = "rag-system"
-version = "1.2.0"
+version = "1.3.0"
 description = "Ask questions about your documents and get answers whose quotes are checked against the source"
 readme = "README.md"
 license = "Apache-2.0"
@@ -19,6 +19,9 @@ dependencies = [
   "python-multipart>=0.0.18",
   "uvicorn>=0.32",
 ]
+
+[project.optional-dependencies]
+scans = ["docling-rs>=2.117", "pillow>=11", "pypdfium2>=5"]
 
 [project.scripts]
 rag = "rag_system.cli:main"
@@ -51,7 +54,7 @@ files = ["src"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["faiss.*"]
+module = ["faiss.*", "docling_rs.*", "PIL.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

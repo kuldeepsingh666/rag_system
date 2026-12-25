@@ -4,6 +4,7 @@ SQLite is the only thing saved to disk. Search indexes are rebuilt from it in me
 so they can't drift out of step with it, and a crash can't leave half a save behind.
 """
 
+import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from rag_system.chunking import Span
 from rag_system.errors import DocumentNotFound
+from rag_system.loading import Contents
 from rag_system.models import Document
 
 SCHEMA = """
@@ -22,7 +24,9 @@ CREATE TABLE IF NOT EXISTS documents (
     name TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL,
     text TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    scanned_pages TEXT NOT NULL DEFAULT '[]',
+    unread_pages TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS chunks (
     id INTEGER PRIMARY KEY,
@@ -36,6 +40,7 @@ CREATE INDEX IF NOT EXISTS chunks_by_document ON chunks(document_id);
 
 LIST_DOCUMENTS = """
 SELECT d.id, d.name, d.title, length(d.text) AS characters, d.created_at,
+       d.scanned_pages, d.unread_pages,
        (SELECT count(*) FROM chunks c WHERE c.document_id = d.id) AS chunks
 FROM documents d
 """
@@ -59,6 +64,11 @@ class Store:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            columns = [row["name"] for row in db.execute("PRAGMA table_info(documents)")]
+            for column in ("scanned_pages", "unread_pages"):
+                if column not in columns:  # The file is from before version 1.3.
+                    db.execute(f"ALTER TABLE documents ADD {column} TEXT NOT NULL DEFAULT '[]'")
             db.execute("INSERT OR IGNORE INTO meta VALUES ('embedder', '')")
             db.execute("INSERT OR IGNORE INTO meta VALUES ('revision', '0')")
 
@@ -86,14 +96,14 @@ class Store:
     def documents(self) -> list[Document]:
         with self._connect() as db:
             rows = db.execute(LIST_DOCUMENTS + "ORDER BY d.name").fetchall()
-        return [Document.model_validate(dict(row)) for row in rows]
+        return [_document(row) for row in rows]
 
     def document(self, document_id: str) -> Document:
         with self._connect() as db:
             row = db.execute(LIST_DOCUMENTS + "WHERE d.id = ?", (document_id,)).fetchone()
         if row is None:
             raise DocumentNotFound(f"There is no document with id {document_id}.")
-        return Document.model_validate(dict(row))
+        return _document(row)
 
     def text(self, document_id: str) -> str:
         with self._connect() as db:
@@ -112,17 +122,20 @@ class Store:
         document_id: str,
         name: str,
         title: str,
-        text: str,
+        contents: Contents,
         spans: list[Span],
         vectors: Sequence[bytes],
     ) -> None:
         """Add a document, replacing any earlier version with the same name."""
         now = datetime.now(UTC).isoformat()
+        text, *pages = contents
         with self._connect() as db:
             db.execute("DELETE FROM documents WHERE name = ? OR id = ?", (name, document_id))
             db.execute(
-                "INSERT INTO documents VALUES (?, ?, ?, ?, ?)",
-                (document_id, name, title, text, now),
+                """INSERT INTO documents
+                (id, name, title, text, created_at, scanned_pages, unread_pages)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (document_id, name, title, text, now, *map(json.dumps, pages)),
             )
             db.executemany(
                 "INSERT INTO chunks (document_id, start, end, vector) VALUES (?, ?, ?, ?)",
@@ -174,6 +187,11 @@ class Store:
     @staticmethod
     def _bump(db: sqlite3.Connection) -> None:
         db.execute("UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision'")
+
+
+def _document(row: sqlite3.Row) -> Document:
+    pages = {name: json.loads(row[name]) for name in ("scanned_pages", "unread_pages")}
+    return Document.model_validate({**row, **pages})
 
 
 def _meta(db: sqlite3.Connection, key: str) -> str:

@@ -38,6 +38,8 @@ class Document(BaseModel):
     title: str
     characters: int
     chunks: int
+    scanned_pages: list[int] = []  # read by what they look like, so letters can be wrong
+    unread_pages: list[int] = []  # no text could be read
     created_at: datetime
 
 
