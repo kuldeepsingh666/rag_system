@@ -37,6 +37,7 @@ Answer the question using only the numbered passages in the input.
 class LanguageModel(Protocol):
     id: str
     label: str
+    max_passages: int | None  # None means the setting, RAG_TOP_K
 
     def plan(self, question: str) -> tuple[list[str], Usage]: ...
 
@@ -47,6 +48,8 @@ class LanguageModel(Protocol):
 
 class RemoteModel(ABC):
     """What every provider has in common. Subclasses only know the provider's message format."""
+
+    max_passages: int | None = None
 
     def __init__(self, id: str, label: str, client: JsonClient, effort: str = "") -> None:
         self.id = id

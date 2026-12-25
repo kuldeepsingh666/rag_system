@@ -39,7 +39,8 @@ def ask(service: RagService, question: str, model: str | None) -> int:
     for statement in answer.statements:
         print(statement.text)
         for citation in statement.citations:
-            print(f'    {citation.document}: "{citation.quote}"')
+            quote = "" if citation.quote == statement.text else f': "{citation.quote}"'
+            print(f"    {citation.document}{quote}")
     return 0
 
 

@@ -168,6 +168,7 @@ class RagService:
                     number=number,
                     document_id=chunk.document_id,
                     document=chunk.document,
+                    title=chunk.title,
                     text=chunk.text,
                     start=chunk.start,
                     end=chunk.end,
@@ -217,7 +218,7 @@ class RagService:
         return {"searches": searches, "usage": state["usage"] + usage}
 
     def _retrieve(self, state: AskState) -> AskState:
-        return {"passages": self.search(state["searches"])}
+        return {"passages": self.search(state["searches"], state["model"].max_passages)}
 
     def _write(self, state: AskState) -> AskState:
         feedback = "\n".join(state.get("problems", []))

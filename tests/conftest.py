@@ -62,6 +62,7 @@ class ScriptedModel:
     """Returns prepared drafts in order and records what it was asked."""
 
     label = "Scripted"
+    max_passages = None
 
     def __init__(self, *drafts: Draft, plan: Sequence[str] = (), id: str = "test/scripted") -> None:
         self.id = id

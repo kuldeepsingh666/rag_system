@@ -6,7 +6,7 @@ Ask questions about your documents and get answers you can check. Every quote is
 
 **[Try the live demo](https://kuldeepsingh666.github.io/rag_system/)** in your browser, with no sign-up or API key.
 
-Choose from OpenAI, Claude and Gemini models, or your own server. It also works without an AI model, by quoting the closest matching lines.
+Choose from OpenAI, Claude and Gemini models, or your own server. It also works without an AI model, by quoting the closest matching paragraphs.
 
 [![A question, the quotes that answer it, and the source document with the quote highlighted](docs/screenshot.png)](https://kuldeepsingh666.github.io/rag_system/)
 
@@ -24,7 +24,7 @@ uv run rag serve
 
 Open http://localhost:8000 and ask "Which firm led the Series B round?". The `documents` folder holds 18 sample files about a made-up company.
 
-Without a key, the app only quotes the closest matching lines. For written answers, add a key to `.env` and start it again. With an OpenAI or Google key, also run `uv run rag reindex` once, to turn on search by meaning. With Docker, use `docker compose up --build`.
+Without a key, the app only quotes the closest matching paragraphs. For written answers, add a key to `.env` and start it again. With an OpenAI or Google key, also run `uv run rag reindex` once, to turn on search by meaning. With Docker, use `docker compose up --build`.
 
 ## Models
 
@@ -114,11 +114,11 @@ Results so far are without any AI model, using the top 6 passages:
 | --- | --- |
 | Evidence found by keyword search | 87.5% |
 | First useful result (MRR) | 0.81 |
-| Quotes-only answers with every expected fact | 40.6% |
+| Quotes-only answers with every expected fact | 50.0% |
 | Unanswerable questions declined | 100% |
 
 - **Reworded questions are the weak spot.** Keyword search finds only half of their evidence, against all of it for the other kinds. "How many days of holiday do staff get?" shares almost no words with "Paid Time Off: 20 days per year". Embeddings should help most here, but I haven't measured that yet.
-- **Quotes-only answers are a stand-in.** They can't combine facts or rephrase, or tell whether a quote answers the question. Of 25 unrelated questions, such as "Who painted the Mona Lisa?", 20 were turned down and 5 still got quotes. Use this mode to try the app, not to judge it.
+- **Quotes-only answers are a stand-in.** They can't combine facts or rephrase, or tell whether a quote answers the question. On 60 more questions, written after its rules were final, it quoted the right fact for 23 of the 30 that the documents answer, and turned down 29 of the 30 that they don't, such as "Who sang Bohemian Rhapsody?". Use this mode to try the app, not to judge it.
 
 CI fails if keyword search finds less than 85% of the evidence.
 

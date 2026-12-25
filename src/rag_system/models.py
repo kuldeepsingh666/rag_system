@@ -47,6 +47,7 @@ class Passage(BaseModel):
     number: int
     document_id: str
     document: str
+    title: str
     text: str
     start: int
     end: int

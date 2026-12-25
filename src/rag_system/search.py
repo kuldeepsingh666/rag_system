@@ -94,22 +94,25 @@ class KeywordIndex:
         self._k1 = k1
         self._norms = [k1 * (1 - b + b * length / (average or 1)) for length in lengths]
 
-    def contains(self, word: str) -> bool:
-        return word in self._postings
+    def weigh(self, words: Iterable[str]) -> float:
+        """The inverse document frequency of some words together. Rare ones weigh the most."""
+        total = 0.0
+        for word in words:
+            found = len(self._postings.get(word, ()))
+            total += math.log(1 + (self.size - found + 0.5) / (found + 0.5))
+        return total
 
-    def rarity(self, word: str) -> float:
-        """Inverse document frequency. A word that never appears scores highest."""
-        found = len(self._postings.get(word, ()))
-        return math.log(1 + (self.size - found + 0.5) / (found + 0.5))
+    def scores(self, words: Iterable[str]) -> dict[int, float]:
+        """The score of every text that has at least one of the words, by its position."""
+        scores: dict[int, float] = defaultdict(float)
+        for word in words:
+            weight = self.weigh([word]) * (self._k1 + 1)
+            for position, count in self._postings.get(word, ()):
+                scores[position] += weight * count / (count + self._norms[position])
+        return scores
 
     def search(self, query: str, k: int) -> list[int]:
-        scores: dict[int, float] = defaultdict(float)
-        for word in set(self._words(query)):
-            rarity = self.rarity(word)
-            for position, count in self._postings.get(word, ()):
-                scores[position] += (
-                    rarity * count * (self._k1 + 1) / (count + self._norms[position])
-                )
+        scores = self.scores(set(self._words(query)))
         return sorted(scores, key=lambda position: (-scores[position], position))[:k]
 
 

@@ -57,7 +57,7 @@ def test_command_line(
     monkeypatch.setattr("rag_system.cli.Settings", make_settings)
     assert main(["ingest", str(DOCUMENTS)]) == 0
     assert main(["ask", "Which firm led the Series B round?"]) == 0
-    assert "Summit Partners" in capsys.readouterr().out
+    assert capsys.readouterr().out.count("led by Summit Partners") == 1
     folders = ["--documents", str(DOCUMENTS), "--questions", str(ROOT / "evals/questions.jsonl")]
     assert main(["eval", "--min-recall", "0.85", "--model", "offline/quoting", *folders]) == 0
     assert "all facts" in capsys.readouterr().out

@@ -7,7 +7,14 @@ from rag_system.verify import verify
 # ruff: noqa: RUF001
 TEXT = "Revenue was $45M in 2022.\nIt was “strong” – the best   year yet, with 1,245 customers."
 PASSAGE = Passage(
-    number=1, document_id="d", document="report.txt", text=TEXT, start=100, end=190, score=1
+    number=1,
+    document_id="d",
+    document="report.txt",
+    title="Report",
+    text=TEXT,
+    start=100,
+    end=190,
+    score=1,
 )
 
 
