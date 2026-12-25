@@ -2,57 +2,93 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="description" content="Ask questions about your documents and check every quote at its source.">
 <title>Ask your documents</title>
 <link rel="icon" href="static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="static/style.css">
+<script src="static/theme.js"></script>
 </head>
 <body>
-<header>
-  <h1>Ask your documents</h1>
-  <p id="note">Every quote is checked against its document before you see it.</p>
-</header>
+<aside id="menu" popover aria-label="Menu">
+  <div class="bar">
+    <p class="brand"><img src="static/icon.svg" alt="" width="28" height="28"> Ask your documents</p>
+    <button type="button" class="close" popovertarget="menu" popovertargetaction="hide">Close</button>
+  </div>
+  <button id="new" type="button" class="plain">New question</button>
+  <section id="asked" aria-labelledby="asked-title" hidden>
+    <h2 id="asked-title">Asked before</h2>
+    <ul id="questions"></ul>
+    <button id="forget" type="button" class="link">Clear this list</button>
+  </section>
+  <footer>
+    <p id="links"></p>
+    <button id="theme" type="button" class="link">Dark mode</button>
+  </footer>
+</aside>
+
 <main>
-  <section class="ask" aria-label="Question and answer">
-    <form id="ask">
-      <label for="question">Question</label>
-      <textarea id="question" rows="2" maxlength="1000" required></textarea>
-      <div class="row">
-        <button>Ask</button>
-        <div class="pick">
-          <label for="model">Model</label>
-          <select id="model"></select>
-        </div>
-      </div>
-      <div id="examples" class="examples"></div>
-    </form>
-    <p id="status" role="status"></p>
-    <ol id="statements"></ol>
-    <p id="about" class="quiet"></p>
-  </section>
-
-  <section class="source" aria-label="Source document">
-    <h2 id="source-name">Source</h2>
-    <pre id="source-text" tabindex="0">Choose a quote to see it in its document.</pre>
-  </section>
-
-  <section class="documents" aria-label="Documents">
-    <h2>Documents</h2>
-    <form id="upload">
-      <label for="file">Add a .txt, .md or .pdf file</label>
-      <input id="file" type="file" accept=".txt,.md,.pdf" required>
-      <div class="row"><button>Add document</button></div>
-    </form>
+  <h1 class="hidden">Ask your documents</h1>
+  <header class="bar">
+    <button type="button" class="menu" popovertarget="menu">Menu</button>
+    <button id="library" type="button" class="link">Documents</button>
+  </header>
+  <div id="talk" tabindex="-1">
+    <section id="start">
+      <h2 class="headline">See where every answer comes from</h2>
+      <p id="note">Every quote is checked against its document before you see it.</p>
+      <ul id="examples" aria-label="Examples"></ul>
+      <p id="status" role="status"></p>
+    </section>
+    <div id="turns"></div>
+  </div>
+  <form id="ask">
     <p id="upload-status" role="status"></p>
-    <ul id="documents"></ul>
-  </section>
+    <div class="box">
+      <label for="question" class="hidden">Your question</label>
+      <textarea id="question" rows="1" maxlength="1000" placeholder="Ask a question about your documents" required></textarea>
+      <div class="tools">
+        <button id="add" type="button" class="plain">Add file</button>
+        <label for="model" class="hidden">AI model</label>
+        <select id="model"></select>
+        <button>Ask</button>
+      </div>
+    </div>
+    <input id="file" type="file" accept=".txt,.md,.pdf" multiple hidden>
+  </form>
 </main>
+
+<aside id="panel" popover aria-label="Source and documents">
+  <div class="bar">
+    <div class="tabs">
+      <button id="source-tab" type="button" aria-pressed="false">Source</button>
+      <button id="documents-tab" type="button" aria-pressed="true">Documents</button>
+    </div>
+    <button type="button" class="close" popovertarget="panel" popovertargetaction="hide">Close</button>
+  </div>
+  <section id="source" aria-label="Source" hidden>
+    <div class="about-source">
+      <h2 id="source-name">No source open</h2>
+      <p id="source-note">Choose a quote to see where it stands in its document.</p>
+      <button id="copy" type="button" class="link" hidden>Copy quote</button>
+    </div>
+    <div id="source-text" tabindex="0" role="region" aria-labelledby="source-name"></div>
+  </section>
+  <section id="documents" aria-label="Documents">
+    <button id="add-here" type="button" class="drop">
+      <strong>Add a document</strong>
+      <span>Text, Markdown or PDF</span>
+    </button>
+    <ul id="document-list"></ul>
+  </section>
+</aside>
+
 <dialog id="key-dialog" aria-labelledby="key-label">
   <form method="dialog">
     <label for="key" id="key-label"></label>
     <input id="key" type="password" autocomplete="off" required>
-    <p id="key-note" class="quiet"></p>
-    <div class="row">
+    <p id="key-note"></p>
+    <div class="tools">
       <button value="ok">Continue</button>
       <button value="cancel" class="plain" formnovalidate>Cancel</button>
     </div>

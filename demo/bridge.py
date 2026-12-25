@@ -1,8 +1,9 @@
 """The Python side of the browser demo.
 
 It answers the same requests as the HTTP API, for a page that has no server. The search,
-the checks and the pipeline are the ones the server uses. Two things differ: there is no
-FAISS or LangGraph in a browser, so search is by keyword and SmallGraph runs the steps.
+the checks and the pipeline are the ones the server uses. Three things differ, because FAISS,
+LangGraph and Docling don't run in a browser. Search is by keyword, SmallGraph runs the steps,
+and the page reads scans itself, in scans.js.
 """
 
 import json
@@ -54,10 +55,26 @@ def add_samples(documents: str) -> None:
         service.add_document(name, text.encode())
 
 
-def add(name: str, data: bytes) -> dict[str, Any]:
+class PagesToRead(Exception):
+    def __init__(self, pages: list[int]) -> None:
+        self.pages = pages
+
+
+def add(name: str, data: bytes, read: dict[str, str] | None) -> dict[str, Any]:
+    """Add a file. If it has scanned pages, the page reads those and then sends it again."""
+
+    def read_scans(_: bytes, pages: list[int]) -> dict[int, str]:
+        if read is None:
+            raise PagesToRead(pages)
+        return {int(number): text for number, text in read.items()}
+
     if len(data) > MAX_UPLOAD_BYTES:
         raise RagError("The file is larger than 10 MB.")
-    document, added = service.add_document(name, data)
+    service.read_scans = read_scans
+    try:
+        document, added = service.add_document(name, data)
+    except PagesToRead as needed:
+        return {"pages_to_read": needed.pages}
     return {"document": document.model_dump(mode="json"), "added": added}
 
 
@@ -82,7 +99,7 @@ def route(method: str, path: str, body: Any) -> Any:
         case "POST", ["ask"]:
             return ask(body["question"], body["model"])
         case "POST", ["documents"]:
-            return add(body["name"], bytes(body["data"]))
+            return add(body["name"], bytes(body["data"]), body.get("read"))
         case "GET", ["documents"]:
             return [document.model_dump(mode="json") for document in service.store.documents()]
         case "GET", ["documents", document_id, "text"]:

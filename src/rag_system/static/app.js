@@ -1,73 +1,73 @@
-import { request, start } from './connection.js';
+import { describeAnswer, showAnswer } from './answer.js';
+import { examples, request, start } from './connection.js';
+import { $, button, element, save, saved } from './dom.js';
+import { addFiles, listDocuments } from './panel.js';
 
-const $ = (id) => document.getElementById(id);
+const LONGEST_LIST = 20;
+const SEARCHING = 'Searching and checking quotes…';
+const hasKeyboard = matchMedia('(pointer: fine)');
 
-const element = (tag, text = '', className = '') => {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  node.className = className;
-  return node;
-};
-
-async function working(form, status, message, task) {
-  const button = form.querySelector('button');
-  button.disabled = true;
-  status.className = '';
-  status.textContent = message;
+async function ask(question) {
+  const turn = element('article', '', 'turn');
+  const status = element('p', $('status').textContent || SEARCHING); // The app may still be starting.
+  status.setAttribute('role', 'status');
+  turn.append(element('h2', question), status);
+  $('start').hidden = true;
+  if (!$('upload-status').textContent.endsWith('…')) $('upload-status').textContent = '';
+  $('turns').append(turn);
+  turn.scrollIntoView();
+  if ($('menu').matches(':popover-open')) $('menu').hidePopover();
+  if (!hasKeyboard.matches) $('question').blur(); // The on-screen keyboard would cover the answer.
   try {
-    status.textContent = (await task()) ?? '';
+    await ready;
+    status.textContent = SEARCHING;
+    const model = $('model').value;
+    const answer = await request('/ask', { method: 'POST', body: { question, model } });
+    const name = $('model').querySelector(`option[value="${CSS.escape(answer.model)}"]`)?.textContent;
+    status.textContent = describeAnswer(answer);
+    turn.append(...showAnswer(answer, question, name ?? answer.model));
+    remember(question);
   } catch (error) {
     status.className = 'error';
     status.textContent = error.message;
-  } finally {
-    button.disabled = false;
+    if (!$('question').value) $('question').value = question;
   }
 }
 
-async function showSource(citation) {
-  const { name, text } = await request(`/documents/${citation.document_id}/text`);
-  // Python counts characters. JavaScript strings count some, such as emoji, twice.
-  const characters = [...text];
-  const slice = (from, to) => characters.slice(from, to).join('');
-  const mark = element('mark', slice(citation.start, citation.end));
-  $('source-name').textContent = name;
-  $('source-text').replaceChildren(slice(0, citation.start), mark, slice(citation.end));
-  mark.scrollIntoView({ block: 'center' });
+function remember(question) {
+  const others = (saved('questions') ?? []).filter((other) => other !== question);
+  save('questions', [question, ...others].slice(0, LONGEST_LIST));
+  listQuestions();
 }
 
-// Without an AI model, nothing has judged whether the quotes answer the question.
-const QUOTES_ONLY = {
-  answered: 'These lines match your question most closely, but may not answer it. Use an AI model to get a written answer.',
-  insufficient_evidence: 'Nothing in the documents matches this closely enough. Try other words, or use an AI model.',
-};
-
-function showAnswer(answer) {
-  $('statements').replaceChildren(...answer.statements.map((statement) => {
-    // Without a language model the statement is the quote, so show it once.
-    const isQuote = statement.citations.some((citation) => citation.quote === statement.text);
+function listQuestions() {
+  const questions = saved('questions') ?? [];
+  $('asked').hidden = !questions.length;
+  $('questions').replaceChildren(...questions.map((question) => {
     const item = element('li');
-    if (!isQuote) item.append(element('p', statement.text));
-    for (const citation of statement.citations) {
-      const quote = element('button', '', 'quote');
-      quote.type = 'button';
-      quote.append(element('mark', citation.quote), element('span', citation.document));
-      quote.addEventListener('click', () => showSource(citation));
-      item.append(quote);
-    }
+    item.append(button(question, 'link', () => ask(question)));
     return item;
   }));
+}
 
-  const { input_tokens: input, output_tokens: output } = answer.usage;
-  const facts = [];
-  if (input + output) {
-    const name = $('model').querySelector(`option[value="${CSS.escape(answer.model)}"]`)?.textContent;
-    facts.push(`${name ?? answer.model} took ${answer.seconds} seconds and ${(input + output).toLocaleString()} tokens.`);
+async function tryExample({ file, question }) {
+  if (file) {
+    const data = await (await fetch(file)).blob();
+    await addFiles([new File([data], file.split('/').pop())]);
   }
-  const removed = answer.removed_statements;
-  if (removed) facts.push(`${removed} ${removed === 1 ? 'statement was' : 'statements were'} left out because the quote or numbers didn't match.`);
-  $('about').textContent = facts.join(' ');
-  if (answer.model === 'offline/quoting') return QUOTES_ONLY[answer.status];
-  return answer.status === 'answered' ? '' : answer.answer;
+  await ask(question);
+}
+
+function listExamples() {
+  $('examples').replaceChildren(...examples.map((example) => {
+    const item = element('li');
+    const choice = button(example.label ?? example.question, 'plain', async () => {
+      choice.disabled = true;
+      await tryExample(example).finally(() => { choice.disabled = false; });
+    });
+    item.append(choice);
+    return item;
+  }));
 }
 
 async function listModels() {
@@ -79,74 +79,52 @@ async function listModels() {
     group.append(...members.map((model) => new Option(model.name, model.id)));
     return group;
   }));
-  const saved = remembered();
-  if (models.some((model) => model.id === saved)) $('model').value = saved;
+  if (models.some((model) => model.id === saved('model'))) $('model').value = saved('model');
 }
 
-// Storage can be blocked, for example in private windows. Then the choice isn't remembered.
-const remembered = () => { try { return localStorage.getItem('model'); } catch { return null; } };
-const remember = (id) => { try { localStorage.setItem('model', id); } catch { /* fine */ } };
+const isDark = () => (document.documentElement.dataset.theme
+  || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+const nameTheme = () => { $('theme').textContent = isDark() ? 'Light mode' : 'Dark mode'; };
 
-async function listDocuments() {
-  const documents = await request('/documents');
-  $('documents').replaceChildren(...documents.map((entry) => {
-    const item = element('li', entry.name);
-    const remove = element('button', 'Delete');
-    remove.setAttribute('aria-label', `Delete ${entry.name}`);
-    remove.addEventListener('click', async () => {
-      if (!confirm(`Delete ${entry.name}?`)) return;
-      await request(`/documents/${entry.id}`, { method: 'DELETE' });
-      await listDocuments();
-    });
-    item.append(remove);
-    return item;
-  }));
-  if (!documents.length) $('documents').append(element('li', 'No documents yet. Add one to start asking questions.'));
+function fitQuestion() {
+  $('question').style.height = 'auto';
+  $('question').style.height = `${$('question').scrollHeight}px`;
 }
-
-$('model').addEventListener('change', () => remember($('model').value));
 
 $('ask').addEventListener('submit', (event) => {
   event.preventDefault();
-  $('statements').replaceChildren();
-  $('about').textContent = '';
-  working(event.target, $('status'), 'Searching and checking quotes…', async () => {
-    await ready;
-    const body = { question: $('question').value, model: $('model').value };
-    return showAnswer(await request('/ask', { method: 'POST', body }));
-  });
+  const question = $('question').value.trim();
+  $('question').value = '';
+  fitQuestion();
+  if (question) ask(question);
 });
-
+$('question').addEventListener('input', fitQuestion);
 $('question').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault();
-    $('ask').requestSubmit();
-  }
-});
-
-$('upload').addEventListener('submit', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
   event.preventDefault();
-  working(event.target, $('upload-status'), 'Adding the document…', async () => {
-    const { document: entry, added } = await request('/documents', { method: 'POST', body: $('file').files[0] });
-    event.target.reset();
-    await listDocuments();
-    return added ? `Added ${entry.name}.` : `${entry.name} was already here.`;
-  });
+  $('ask').requestSubmit();
+});
+$('model').addEventListener('change', () => save('model', $('model').value));
+$('new').addEventListener('click', () => {
+  $('turns').replaceChildren();
+  $('start').hidden = false;
+  if ($('menu').matches(':popover-open')) $('menu').hidePopover();
+  if (hasKeyboard.matches) $('question').focus();
+});
+$('forget').addEventListener('click', () => { save('questions', []); listQuestions(); });
+$('theme').addEventListener('click', () => {
+  document.documentElement.dataset.theme = isDark() ? 'light' : 'dark';
+  save('theme', document.documentElement.dataset.theme);
+  nameTheme();
 });
 
+nameTheme();
+listExamples();
+listQuestions();
 const ready = (async () => {
-  const { examples } = await start((message) => { $('status').textContent = message; });
-  $('examples').replaceChildren(...examples.map((text) => {
-    const button = element('button', text, 'plain');
-    button.type = 'button';
-    button.addEventListener('click', () => {
-      $('question').value = text;
-      $('ask').requestSubmit();
-    });
-    return button;
-  }));
+  await start((message) => { $('status').textContent = message; });
   await listModels();
-  await listDocuments();
+  if (!await listDocuments()) $('status').textContent = 'Add a document to start.';
 })();
 ready.catch((error) => {
   $('status').className = 'error';

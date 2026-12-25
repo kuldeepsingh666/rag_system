@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
@@ -272,7 +273,24 @@ def test_metrics_use_routes_not_ids(client: TestClient) -> None:
 
 def test_page_has_a_strict_content_policy(client: TestClient) -> None:
     page = client.get("/")
-    assert "default-src 'self'" in page.headers["content-security-policy"]
-    for file in ("app.js", "connection.js", "dialog.js", "style.css", "icon.svg"):
-        assert client.get(f"/static/{file}").status_code == 200
-    assert 'src="static/app.js"' in page.text
+    assert page.headers["content-security-policy"] == "default-src 'self'; frame-ancestors 'none'"
+    assert "style=" not in page.text  # The policy would block it.
+
+
+def test_every_file_the_page_uses_is_there(client: TestClient) -> None:
+    waiting, seen = (
+        ["static/style.css", *re.findall(r'"(static/[^"]+)"', client.get("/").text)],
+        set(),
+    )
+    while waiting:
+        file = waiting.pop()
+        if file in seen:
+            continue
+        seen.add(file)
+        reply = client.get(f"/{file}")
+        assert reply.status_code == 200, file
+        if file.endswith(".js"):
+            waiting += [f"static/{name}" for name in re.findall(r"from '\./([^']+)'", reply.text)]
+        elif file.endswith(".css"):
+            waiting += [f"static/{name}" for name in re.findall(r'url\("([^"]+)"\)', reply.text)]
+    assert {"static/panel.js", "static/answer.js", "static/fonts/source-serif.woff2"} <= seen

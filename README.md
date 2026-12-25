@@ -6,7 +6,7 @@ Ask questions about your documents and get answers you can check. Every quote is
 
 **[Try the live demo](https://kuldeepsingh666.github.io/rag_system/)** in your browser, with no sign-up or API key.
 
-Choose from OpenAI, Claude and Gemini models, or your own server. It also works without an AI model, by quoting the closest matching paragraphs.
+Choose from OpenAI, Claude and Gemini models, or your own server. It also works without an AI model, by quoting the closest matching paragraphs. Scanned PDFs work too.
 
 [![A question, the quotes that answer it, and the source document with the quote highlighted](docs/screenshot.png)](https://kuldeepsingh666.github.io/rag_system/)
 
@@ -107,7 +107,7 @@ python3 -m http.server -d site
 
 Visitors get quotes without a key, or use their own key for written answers. A key stays in the tab's memory, and the page's security policy only lets it reach OpenAI, Anthropic, Google and the site itself.
 
-The demo differs from the server in two ways, because FAISS and LangGraph can't be installed in a browser. Search is by keyword only, and [a small stand-in](src/rag_system/graph.py) runs the graph. The tests run the pipeline on both.
+The demo differs from the server in three ways, because FAISS, LangGraph and Docling don't suit a browser. Search is by keyword only, [a small stand-in](src/rag_system/graph.py) runs the graph, and [Tesseract](demo/scans.js) reads scans. The tests run the pipeline on both.
 
 ## API
 
@@ -201,4 +201,4 @@ This project started as a notebook, kept in [`notebooks/original_prototype.ipynb
 
 ## License
 
-This project is under the [Apache License 2.0](LICENSE). The browser demo includes [Pyodide](https://github.com/pyodide/pyodide), which is under the Mozilla Public License 2.0.
+This project is under the [Apache License 2.0](LICENSE). Its fonts, Source Sans and Source Serif, are under the [SIL Open Font License](src/rag_system/static/fonts/OFL.txt). The browser demo includes [Pyodide](https://github.com/pyodide/pyodide), under the Mozilla Public License 2.0, and [PDF.js](https://github.com/mozilla/pdf.js) and Tesseract, under the Apache License 2.0.

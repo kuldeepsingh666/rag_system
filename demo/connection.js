@@ -3,6 +3,17 @@ import { askForKey } from './dialog.js';
 
 const FREE_TIER = ' Google has a free tier, and may use what you send on it to improve its products.';
 
+export const examples = [
+  { question: 'Which firm led the Series B round?' },
+  { question: 'Who said "The natural language query feature is game-changing"?' },
+  { question: 'What was TechVenture’s Q4 2025 revenue?' },
+  {
+    label: 'Read a scanned invoice, and find out when it’s due',
+    file: 'demo/scanned_invoice.pdf',
+    question: 'When is payment due for invoice INV-20877?',
+  },
+];
+
 // A worker started from a blob follows this page's security policy, which lets it contact
 // only this site and the three model providers. A worker started from a file wouldn't.
 const script = `import ${JSON.stringify(new URL('../demo/worker.js', import.meta.url).href)};`;
@@ -25,22 +36,20 @@ export async function start(report) {
   report('Starting Python in your browser. The first visit downloads about 9 MB…');
   await request('/models');
   report('');
-  return {
-    examples: [
-      'Which firm led the Series B round?',
-      'Who said "The natural language query feature is game-changing"?',
-      'How much did TechVenture pay to acquire DataSync Solutions?',
-      'What was TechVenture’s Q4 2025 revenue?',
-    ],
-  };
 }
 
-export async function request(path, { method = 'GET', body } = {}) {
+export async function request(path, { method = 'GET', body, report } = {}) {
   const content = body instanceof File
     ? { name: body.name, data: new Uint8Array(await body.arrayBuffer()) }
     : body;
   const { result, error } = await send({ method, path, body: content });
   if (error) throw new Error(error);
+
+  if (result?.pages_to_read) {
+    const { readPages } = await import('../demo/scans.js');
+    const read = await readPages(content.data, result.pages_to_read, (message) => report(`${content.name}: ${message}`));
+    return request(path, { method, body: { ...content, read } });
+  }
   if (!result?.needs_key) return result;
 
   const { needs_key: provider, label, refused } = result;

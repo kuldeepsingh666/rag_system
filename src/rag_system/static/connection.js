@@ -5,7 +5,8 @@ import { askForKey } from './dialog.js';
 // The key stays in memory, so closing the page signs you out.
 let key = '';
 
-export const start = async () => ({ examples: [] });
+export const examples = [];
+export const start = async () => {};
 
 export async function request(path, { method = 'GET', body } = {}) {
   const headers = key ? { Authorization: `Bearer ${key}` } : {};

@@ -3,8 +3,8 @@ name = "rag-system"
 version = "1.3.0"
 description = "Ask questions about your documents and get answers whose quotes are checked against the source"
 readme = "README.md"
-license = "Apache-2.0"
-license-files = ["LICENSE"]
+license = "Apache-2.0 AND OFL-1.1"
+license-files = ["LICENSE", "src/rag_system/static/fonts/OFL.txt"]
 requires-python = ">=3.12"
 dependencies = [
   "faiss-cpu>=1.9",
