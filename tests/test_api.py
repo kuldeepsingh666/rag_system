@@ -100,6 +100,11 @@ def test_unknown_document_is_404(client: TestClient) -> None:
     assert client.delete("/v1/documents/none").status_code == 404
 
 
+def test_an_update_shows_right_away(client: TestClient) -> None:
+    for path in ("/", "/static/style.css", "/static/app.js"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
+
+
 def test_key_is_required_everywhere_but_health_and_the_page(locked: FastAPI) -> None:
     with connect(locked) as client:
         assert client.get("/healthz").status_code == 200

@@ -160,6 +160,25 @@ def add_page() -> None:
     shutil.copy(ROOT / "demo" / "connection.js", SITE / "static" / "connection.js")
 
 
+def add_version() -> None:
+    """Move everything but the page into a folder named after its content.
+
+    Browsers keep files for a while. A new name for every version stops them from showing a new
+    page with the styles and scripts of an old one.
+    """
+    digest = hashlib.sha256()
+    for file in sorted(SITE.rglob("*")):
+        if file.is_file():
+            digest.update(file.relative_to(SITE).as_posix().encode() + b"\0" + file.read_bytes())
+    version = SITE / digest.hexdigest()[:10]
+    version.mkdir()
+    for folder in ("static", "demo"):
+        (SITE / folder).rename(version / folder)
+    page = (SITE / "index.html").read_text(encoding="utf-8")
+    page = page.replace('"static/', f'"{version.name}/static/')
+    (SITE / "index.html").write_text(page, encoding="utf-8")
+
+
 def main() -> None:
     shutil.rmtree(SITE, ignore_errors=True)
     SITE.mkdir()
@@ -181,6 +200,7 @@ def main() -> None:
         for file in sorted((ROOT / "documents").glob("*.txt"))
     }
     (demo / "documents.json").write_text(json.dumps(documents, ensure_ascii=False), "utf-8")
+    add_version()
     (SITE / ".nojekyll").touch()  # stops GitHub Pages from processing the files
     size = sum(file.stat().st_size for file in SITE.rglob("*") if file.is_file())
     print(f"Built {SITE.relative_to(ROOT)}/, {size / 1e6:.1f} MB before compression.")

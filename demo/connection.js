@@ -9,7 +9,7 @@ export const examples = [
   { question: 'What was TechVenture’s Q4 2025 revenue?' },
   {
     label: 'Read a scanned invoice, and find out when it’s due',
-    file: 'demo/scanned_invoice.pdf',
+    file: new URL('../demo/scanned_invoice.pdf', import.meta.url).href,
     question: 'When is payment due for invoice INV-20877?',
   },
 ];

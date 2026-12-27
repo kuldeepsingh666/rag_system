@@ -263,6 +263,8 @@ async def observe(
     response.headers["X-Request-ID"] = current
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
+    # After an update, the browser asks for the new files instead of showing the ones it kept.
+    response.headers.setdefault("Cache-Control", "no-cache")
     if route == "/":
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
     return response
