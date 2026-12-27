@@ -12,10 +12,9 @@
 <body>
 <aside id="menu" popover aria-label="Menu">
   <div class="bar">
-    <p class="brand"><img src="static/icon.svg" alt="" width="28" height="28"> Ask your documents</p>
+    <button id="new" type="button" class="plain">New question</button>
     <button type="button" class="close" popovertarget="menu" popovertargetaction="hide">Close</button>
   </div>
-  <button id="new" type="button" class="plain">New question</button>
   <section id="asked" aria-labelledby="asked-title" hidden>
     <h2 id="asked-title">Asked before</h2>
     <ul id="questions"></ul>
@@ -28,22 +27,12 @@
 </aside>
 
 <main>
-  <h1 class="hidden">Ask your documents</h1>
   <header class="bar">
     <button type="button" class="menu" popovertarget="menu">Menu</button>
+    <h1>Ask your documents</h1>
     <button id="library" type="button" class="link">Documents</button>
   </header>
-  <div id="talk" tabindex="-1">
-    <section id="start">
-      <h2 class="headline">See where every answer comes from</h2>
-      <p id="note">Every quote is checked against its document before you see it.</p>
-      <ul id="examples" aria-label="Examples"></ul>
-      <p id="status" role="status"></p>
-    </section>
-    <div id="turns"></div>
-  </div>
   <form id="ask">
-    <p id="upload-status" role="status"></p>
     <div class="box">
       <label for="question" class="hidden">Your question</label>
       <textarea id="question" rows="1" maxlength="1000" placeholder="Ask a question about your documents" required></textarea>
@@ -54,8 +43,18 @@
         <button>Ask</button>
       </div>
     </div>
+    <p id="upload-status" role="status"></p>
     <input id="file" type="file" accept=".txt,.md,.pdf" multiple hidden>
   </form>
+  <div id="talk" tabindex="-1">
+    <section id="start">
+      <h2 class="headline">See where every answer comes from</h2>
+      <p id="note">Every quote is checked against its document before you see it.</p>
+      <ul id="examples" aria-label="Examples"></ul>
+      <p id="status" role="status"></p>
+    </section>
+    <div id="turns"></div>
+  </div>
 </main>
 
 <aside id="panel" popover aria-label="Source and documents">

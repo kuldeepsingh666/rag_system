@@ -102,8 +102,8 @@ def check_quotes(page: Page, phone: bool) -> None:
     page.wait_for_selector(".quote")
     assert "Summit Partners" in page.inner_text(".quote >> nth=0")
     assert "may not answer it" in page.inner_text(".turn")
-    top, box = page.locator(".quote >> nth=0").bounding_box(), page.locator("#ask").bounding_box()
-    assert top and box and top["y"] + 100 < box["y"], "the answer is out of sight"
+    top, size = page.locator(".quote >> nth=0").bounding_box(), page.viewport_size
+    assert top and size and top["y"] + 100 < size["height"], "the answer is out of sight"
     page.click(".quote >> nth=0")
     page.wait_for_selector("#source-text mark")
     shown = " ".join(page.inner_text("#source-text mark").split())

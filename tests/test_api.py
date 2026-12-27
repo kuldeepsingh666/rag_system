@@ -293,4 +293,4 @@ def test_every_file_the_page_uses_is_there(client: TestClient) -> None:
             waiting += [f"static/{name}" for name in re.findall(r"from '\./([^']+)'", reply.text)]
         elif file.endswith(".css"):
             waiting += [f"static/{name}" for name in re.findall(r'url\("([^"]+)"\)', reply.text)]
-    assert {"static/panel.js", "static/answer.js", "static/fonts/source-serif.woff2"} <= seen
+    assert {"static/panel.js", "static/answer.js", "static/fonts/literata.woff2"} <= seen
